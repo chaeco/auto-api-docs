@@ -4,6 +4,7 @@ node_modules/
 npm-debug.log*
 src/**/*.js
 src/**/*.d.ts
+!src/route-meta-augmentation.d.ts
 src/**/*.map
 example/dist/
 example/docs/
