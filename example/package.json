@@ -1,0 +1,25 @@
+{
+  "name": "auto-api-docs-example",
+  "version": "1.0.0",
+  "description": "Example project demonstrating auto-api-docs usage with auto-router",
+  "type": "module",
+  "main": "app.js",
+  "scripts": {
+    "dev": "tsx app.ts",
+    "start": "node dist/app.js",
+    "build": "tsc"
+  },
+  "keywords": [],
+  "author": "iptodays",
+  "license": "MIT",
+  "dependencies": {
+    "@chaeco/auto-router": "file:../../auto-router",
+    "@chaeco/auto-api-docs": "file:..",
+    "zod": "^3.23.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "tsx": "^4.0.0",
+    "typescript": "^5.3.0"
+  }
+}
