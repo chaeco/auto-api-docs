@@ -24,6 +24,10 @@ function isRegistry(routes) {
 }
 /** Extract the RouteInfo[] from an app-like object or bare array. */
 function extractRoutes(input) {
+    // Bare array is always a route list — never treat it as an app-like object,
+    // regardless of its element shapes.
+    if (Array.isArray(input))
+        return input;
     if (isAppLike(input)) {
         const $routes = input.$routes;
         return isRegistry($routes) ? $routes.all : undefined;

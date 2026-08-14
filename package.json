@@ -1,6 +1,6 @@
 {
   "name": "@chaeco/auto-api-docs",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Automatic API documentation generator for Node.js frameworks. OpenAPI 3.0 (JSON/YAML), self-contained HTML, Postman Collection 2.1, and Markdown from @chaeco/auto-router's route registry.",
   "type": "module",
   "main": "dist/index.js",

@@ -41,6 +41,9 @@ function isRegistry(routes: unknown): routes is RouteRegistryLike {
 
 /** Extract the RouteInfo[] from an app-like object or bare array. */
 function extractRoutes(input: ApiDocsSource): ApiRouteInfo[] | undefined {
+  // Bare array is always a route list — never treat it as an app-like object,
+  // regardless of its element shapes.
+  if (Array.isArray(input)) return input
   if (isAppLike(input)) {
     const $routes = (input as AppLike).$routes
     return isRegistry($routes) ? $routes.all : undefined

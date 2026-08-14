@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Auto API Docs — 一键生成四种 API 文档</title>
+  <meta name="description" content="Auto API Docs：读取 auto-router 路由注册表，自动生成 OpenAPI 3.0、自包含 HTML、Postman Collection 与 Markdown 四种文档格式。" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b0f14'/%3E%3Ctext x='16' y='23' font-family='monospace' font-size='18' font-weight='700' fill='%2322d3ee' text-anchor='middle'%3E%7B%7D%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <div class="backdrop" aria-hidden="true">
+    <div class="backdrop__grid"></div>
+    <div class="backdrop__glow"></div>
+  </div>
+
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="brand" href="#top">
+        <span class="brand__mark" aria-hidden="true">{}</span>
+        <span class="brand__name">auto-api-docs</span>
+      </a>
+      <nav class="nav__links" aria-label="页面导航">
+        <a href="#why">为什么</a>
+        <a href="#formats">输出格式</a>
+        <a href="#schemas">Schema</a>
+        <a href="#demo">用法</a>
+        <a href="#install">安装</a>
+      </nav>
+      <a class="btn btn--solid nav__cta" href="#install">开始使用</a>
+    </div>
+  </header>
+
+  <main id="main">
+
+    <!-- ── Hero：标语 + 活终端 ────────────────────────────── -->
+    <section class="hero" id="top">
+      <div class="hero__inner">
+        <div class="hero__copy">
+          <p class="eyebrow reveal">从路由注册表 · 自动生成</p>
+          <h1 class="hero__title">
+            <span class="line"><span class="word">一套路由</span></span>
+            <span class="line"><span class="word accent">四种文档</span></span>
+          </h1>
+          <p class="hero__lead reveal">读取 <code>@chaeco/auto-router</code> 的路由注册表，一键生成 <strong>OpenAPI 3.0</strong>、<strong>自包含 HTML</strong>、<strong>Postman Collection 2.1</strong> 与 <strong>Markdown</strong>。</p>
+          <div class="hero__actions reveal">
+            <a class="btn btn--solid" href="#install">npm install @chaeco/auto-api-docs</a>
+            <a class="btn btn--ghost" href="#demo">看用法 ↓</a>
+          </div>
+        </div>
+
+        <div class="terminal reveal" aria-label="Auto API Docs 演示终端">
+          <div class="terminal__bar">
+            <span class="terminal__dot" aria-hidden="true"></span>
+            <span class="terminal__dot" aria-hidden="true"></span>
+            <span class="terminal__dot" aria-hidden="true"></span>
+            <span class="terminal__title">$routes → docs/</span>
+          </div>
+          <div class="terminal__body">
+            <pre class="terminal__code" id="terminalCode"><code></code></pre>
+            <div class="terminal__output" id="terminalOutput">
+              <div class="terminal__row"><span class="tok-comment">-- 生成的文档</span></div>
+              <div class="terminal__row tok-sql" id="termSql"></div>
+              <div class="terminal__row"><span class="tok-comment">-- 格式</span></div>
+              <div class="terminal__row tok-param" id="termParams"></div>
+              <div class="terminal__row"><span class="tok-comment">-- 状态</span></div>
+              <div class="terminal__row terminal__result" id="termResult"></div>
+            </div>
+            <div class="terminal__caret" id="terminalCaret" aria-hidden="true">█</div>
+          </div>
+        </div>
+      </div>
+      <div class="hero__scroll-hint" aria-hidden="true">
+        <span>向下滚动</span>
+        <span class="hero__scroll-line"></span>
+      </div>
+    </section>
+
+    <script type="application/json" id="terminalSteps">
+    [
+      {
+        "code": "app.extend(autoRouter({ dir: './controllers', prefix: '/api' }))\napp.extend(autoApiDocs({ outDir: './docs', baseUrl: 'http://localhost:3000' }))",
+        "sql":    "docs/\n├── openapi.json / openapi.yaml\n├── index.html · postman-collection.json\n└── api.md",
+        "params": "OpenAPI 3.0 · HTML · Postman 2.1 · Markdown",
+        "result": "4 种格式 · 全部自动生成"
+      },
+      {
+        "code": "const docs = await generateApiDocs(app, { formats: { openapi: true } })",
+        "sql":    "docs.openapiSpec — 原始 spec，可用于应用内 serve",
+        "params": "formats: { openapi: true }",
+        "result": "纯函数 · 内存生成 · 无文件写入"
+      },
+      {
+        "code": "requestBody: { schema: LoginSchema, description: 'Credentials' },\nresponses: { '200': { schema: z.object({ token: z.string() }) } }",
+        "sql":    "zod schema → JSON Schema（自动转换）",
+        "params": "通过消费者的 zod-to-json-schema 解析",
+        "result": "无需引入 zod 依赖"
+      }
+    ]
+    </script>
+
+    <!-- ── 事实带 ─────────────────────────────────────────── -->
+    <section class="facts" aria-label="Auto API Docs 关键事实">
+      <div class="facts__inner">
+        <div class="fact">
+          <span class="fact__value" data-count="4">4</span>
+          <span class="fact__label">文档输出格式</span>
+        </div>
+        <div class="fact">
+          <span class="fact__value fact__value--mono">0</span>
+          <span class="fact__label">对 auto-router 的运行时依赖</span>
+        </div>
+        <div class="fact">
+          <span class="fact__value fact__value--mono">zod</span>
+          <span class="fact__label">schema 自动转换</span>
+        </div>
+        <div class="fact">
+          <span class="fact__value">1</span>
+          <span class="fact__label">自包含 HTML 单文件</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── 为什么 ─────────────────────────────────────────── -->
+    <section class="why section" id="why">
+      <div class="section__head">
+        <p class="eyebrow">为什么是 Auto API Docs</p>
+        <h2 class="section__title">文档跟着路由走，永不掉队。</h2>
+        <p class="section__sub">从你已经在写的路由元数据中生成全部文档——零配置，四种格式一次产出。</p>
+      </div>
+      <div class="why__grid">
+        <article class="card reveal">
+          <div class="card__icon" aria-hidden="true">⚡</div>
+          <h3 class="card__title">零配置生成</h3>
+          <p class="card__body">指向 app，得到 OpenAPI / HTML / Postman / Markdown 四种格式。</p>
+          <pre class="card__code"><code>app.extend(autoApiDocs({
+  outDir: <span class="tok-str">'./docs'</span>,
+  baseUrl: <span class="tok-str">'http://localhost:3000'</span>,
+}))</code></pre>
+        </article>
+        <article class="card reveal">
+          <div class="card__icon" aria-hidden="true">? </div>
+          <h3 class="card__title">Rich schema 元数据</h3>
+          <p class="card__body"><code>requestBody</code>、<code>queryParams</code>、<code>responses</code> 全部来自 <code>createHandler</code> 的 meta。</p>
+          <pre class="card__code"><code>createHandler(handler, {
+  summary: <span class="tok-str">'User login'</span>,
+  tags: [<span class="tok-str">'Auth'</span>],
+  requestBody: { schema: LoginSchema },
+})</code></pre>
+        </article>
+        <article class="card reveal">
+          <div class="card__icon" aria-hidden="true">!</div>
+          <h3 class="card__title">结构解耦</h3>
+          <p class="card__body">没有对 <code>@chaeco/auto-router</code> 的运行时依赖——传入任意 <code>RouteInfo[]</code> 即可。</p>
+          <pre class="card__code"><code><span class="tok-var">import</span> { generateApiDocs } <span class="tok-var">from</span> <span class="tok-str">'@chaeco/auto-api-docs'</span>;
+<span class="tok-comment">// app-like 或裸 RouteInfo[] 都行</span>
+<span class="tok-var">const</span> docs = <span class="tok-var">await</span> generateApiDocs(app);</code></pre>
+        </article>
+      </div>
+    </section>
+
+    <!-- ── 输出格式 ───────────────────────────────────────── -->
+    <section class="honest section" id="formats">
+      <div class="section__head">
+        <p class="eyebrow">输出格式</p>
+        <h2 class="section__title">四份产物，覆盖全链路。</h2>
+        <p class="section__sub">从 Swagger UI 到 Postman 再到版本库友好的 Markdown，一次路由定义全部产出。</p>
+      </div>
+      <div class="table-wrap reveal">
+        <table>
+          <thead>
+            <tr><th>格式</th><th>产物</th><th>用途</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>OpenAPI 3.0</code></td><td><code>openapi.json</code> / <code>openapi.yaml</code></td><td>Swagger UI、Stoplight、代码生成</td></tr>
+            <tr><td><code>HTML</code></td><td><code>index.html</code></td><td>自包含单文件，搜索 + 标签过滤 + 深/浅色主题</td></tr>
+            <tr><td><code>Postman</code></td><td><code>postman-collection.json</code></td><td>Collection 2.1，内置 <code>{{baseUrl}}</code> / <code>{{token}}</code> 变量</td></tr>
+            <tr><td><code>Markdown</code></td><td><code>api.md</code></td><td>按 tag 分组，版本控制友好</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ── 用法演示 ───────────────────────────────────────── -->
+    <section class="demo section" id="schemas">
+      <div class="section__head">
+        <p class="eyebrow">Schema 声明</p>
+        <h2 class="section__title">JSON Schema 与 zod 都行。</h2>
+        <p class="section__sub">zod 通过 duck-typing 检测，用你 node_modules 里的 zod-to-json-schema 转换——本包从不直接 import zod。</p>
+      </div>
+      <div class="demo__tabs" role="tablist" aria-label="Schema 示例">
+        <button class="demo__tab is-active" role="tab" aria-selected="true" aria-controls="tab-json" data-tab="json">JSON Schema</button>
+        <button class="demo__tab" role="tab" aria-selected="false" aria-controls="tab-zod" data-tab="zod">zod</button>
+      </div>
+
+      <div class="demo__panel is-active" id="tab-json" role="tabpanel" data-panel="json">
+        <pre class="demo__code"><code><span class="tok-comment">// 纯 JSON Schema —— 声明式、无依赖</span>
+<span class="tok-var">export default</span> createHandler(handler, {
+  requestBody: {
+    schema: {
+      type: <span class="tok-str">'object'</span>,
+      required: [<span class="tok-str">'name'</span>],
+      properties: { name: { type: <span class="tok-str">'string'</span> } },
+    },
+  },
+});</code></pre>
+      </div>
+
+      <div class="demo__panel" id="tab-zod" role="tabpanel" data-panel="zod">
+        <pre class="demo__code"><code><span class="tok-var">import</span> { z } <span class="tok-var">from</span> <span class="tok-str">'zod'</span>;
+<span class="tok-var">import</span> { createHandler } <span class="tok-var">from</span> <span class="tok-str">'@chaeco/auto-router'</span>;
+
+<span class="tok-var">const</span> LoginSchema = z.object({
+  username: z.string().min(<span class="tok-num">1</span>),
+  password: z.string().min(<span class="tok-num">1</span>),
+});
+
+<span class="tok-comment">// zod schema 自动转换为 JSON Schema</span>
+<span class="tok-var">export default</span> createHandler(handler, {
+  requestBody: { schema: LoginSchema, description: <span class="tok-str">'Credentials'</span> },
+  responses: {
+    <span class="tok-str">'200'</span>: { description: <span class="tok-str">'Login succeeded'</span>,
+             schema: z.object({ token: z.string() }) },
+    <span class="tok-str">'401'</span>: { description: <span class="tok-str">'Invalid credentials'</span> },
+  },
+});</code></pre>
+      </div>
+    </section>
+
+    <!-- ── 安装 / CTA ─────────────────────────────────────── -->
+    <section class="cta section" id="install">
+      <div class="cta__box">
+        <p class="eyebrow">开始使用</p>
+        <h2 class="cta__title">路由写完，文档即得。</h2>
+        <pre class="cta__cmd"><code>$ npm install @chaeco/auto-api-docs</code><span class="cta__cursor" aria-hidden="true"></span></pre>
+        <p class="cta__note">Node.js ≥ 18 · 可选 zod · MIT</p>
+        <div class="cta__actions">
+          <a class="btn btn--solid" href="https://github.com/chaeco/auto-api-docs" target="_blank" rel="noopener">GitHub →</a>
+          <a class="btn btn--ghost" href="https://github.com/chaeco/auto-api-docs#readme" target="_blank" rel="noopener">阅读文档</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      <span class="brand"><span class="brand__mark" aria-hidden="true">{}</span> auto-api-docs</span>
+      <p>一套路由 · 四种文档 · 零运行时依赖</p>
+      <p class="footer__meta">MIT License · @chaeco/auto-api-docs</p>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
