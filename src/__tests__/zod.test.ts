@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { generateApiDocs } from '../generate.js'
-import { zodRoutes } from './fixtures.js'
+import { generateApiDocs } from '../generate'
+import { zodRoutes } from './fixtures'
 
 describe('zod integration (end-to-end)', () => {
   it('converts zod requestBody and responses to JSON Schema in the OpenAPI spec', async () => {

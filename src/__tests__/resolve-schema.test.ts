@@ -1,6 +1,6 @@
 import { jest } from '@jest/globals'
 import { z } from 'zod'
-import type { Schema } from '../types.js'
+import type { Schema } from '../types'
 
 // ESM requires the mock to be registered before the module under test is loaded,
 // so resolve-schema must be imported dynamically inside each test.

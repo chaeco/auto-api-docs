@@ -8,10 +8,10 @@
  *   app.extend(autoApiDocs({ outDir: './docs', baseUrl: 'http://localhost:3000' }))
  */
 
-import type { AppLike, AutoApiDocsOptions } from './types.js'
-import { generateApiDocs } from './generate.js'
-import { writeApiDocs } from './write-files.js'
-import { createLogger } from './log.js'
+import type { AppLike, AutoApiDocsOptions } from './types'
+import { generateApiDocs } from './generate'
+import { writeApiDocs } from './write-files'
+import { createLogger } from './log'
 
 /**
  * Auto API docs plugin — factory function.

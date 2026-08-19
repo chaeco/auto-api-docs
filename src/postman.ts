@@ -3,8 +3,8 @@
  * Postman Collection v2.1 生成器。
  */
 
-import type { ApiDoc, ApiOperation, ApiParam } from './types.js'
-import { groupOperations } from './group-routes.js'
+import type { ApiDoc, ApiOperation, ApiParam } from './types'
+import { groupOperations } from './group-routes'
 
 const POSTMAN_SCHEMA = 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json'
 

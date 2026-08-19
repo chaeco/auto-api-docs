@@ -1,4 +1,4 @@
-import { convertPath, extractPathParams } from '../parse-path.js'
+import { convertPath, extractPathParams } from '../parse-path'
 
 describe('parse-path', () => {
   describe('convertPath', () => {

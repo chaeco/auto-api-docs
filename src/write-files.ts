@@ -5,8 +5,8 @@
 
 import { mkdirSync, writeFileSync } from 'fs'
 import { join, resolve } from 'path'
-import type { ApiDocsOutputOptions, GeneratedDocs } from './types.js'
-import type { LogFn } from './log.js'
+import type { ApiDocsOutputOptions, GeneratedDocs } from './types'
+import type { LogFn } from './log'
 
 export interface WriteResult {
   files: string[]

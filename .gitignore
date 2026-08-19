@@ -12,3 +12,7 @@ example/docs/
 .env
 .env.local
 coverage/
+
+# Local AI assistant files (not published)
+AGENTS.md
+.agents/

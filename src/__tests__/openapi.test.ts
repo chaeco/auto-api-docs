@@ -1,7 +1,7 @@
 import { parse } from 'yaml'
-import { normalizeRoutes, buildApiDoc } from '../normalize-routes.js'
-import { buildOpenApiSpec, generateOpenApi } from '../openapi.js'
-import { basicRoutes, richRoutes, edgeRoutes, protectedRoutes, publicRoutes } from './fixtures.js'
+import { normalizeRoutes, buildApiDoc } from '../normalize-routes'
+import { buildOpenApiSpec, generateOpenApi } from '../openapi'
+import { basicRoutes, richRoutes, edgeRoutes, protectedRoutes, publicRoutes } from './fixtures'
 
 async function docFor(routes: typeof basicRoutes, options: Record<string, unknown> = {}) {
   const { operations } = await normalizeRoutes(routes, options)

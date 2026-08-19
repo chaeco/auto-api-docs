@@ -1,5 +1,5 @@
-import { generateApiDocs } from '../generate.js'
-import { basicRoutes, richRoutes, createMockApp } from './fixtures.js'
+import { generateApiDocs } from '../generate'
+import { basicRoutes, richRoutes, createMockApp } from './fixtures'
 
 describe('generateApiDocs', () => {
   it('accepts a bare RouteInfo[] and returns all four artifacts', async () => {

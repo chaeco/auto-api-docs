@@ -15,12 +15,12 @@ import type {
   GeneratedDocs,
   GenerateApiDocsOptions,
   RouteRegistryLike,
-} from './types.js'
-import { buildApiDoc, normalizeRoutes } from './normalize-routes.js'
-import { generateOpenApi } from './openapi.js'
-import { generateHtml } from './html.js'
-import { generatePostman } from './postman.js'
-import { generateMarkdown } from './markdown.js'
+} from './types'
+import { buildApiDoc, normalizeRoutes } from './normalize-routes'
+import { generateOpenApi } from './openapi'
+import { generateHtml } from './html'
+import { generatePostman } from './postman'
+import { generateMarkdown } from './markdown'
 
 function isAppLike(input: ApiDocsSource): input is AppLike {
   return (

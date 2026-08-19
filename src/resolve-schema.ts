@@ -3,8 +3,8 @@
  * JSON Schema without ever depending on zod or zod-to-json-schema at runtime.
  */
 
-import type { Schema, ZodSchemaLike } from './types.js'
-import { loadZodToJsonSchema } from './zod-loader.js'
+import type { Schema, ZodSchemaLike } from './types'
+import { loadZodToJsonSchema } from './zod-loader'
 
 /**
  * Duck-typed zod detection. Requires all of `_def`, `safeParse`, and `parse`

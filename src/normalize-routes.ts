@@ -16,10 +16,10 @@ import type {
   ResponseSpec,
   Schema,
   ZodSchemaLike,
-} from './types.js'
-import { convertPath, extractPathParams } from './parse-path.js'
-import { resolveSchema } from './resolve-schema.js'
-import { matchesFilter } from './matches-filter.js'
+} from './types'
+import { convertPath, extractPathParams } from './parse-path'
+import { resolveSchema } from './resolve-schema'
+import { matchesFilter } from './matches-filter'
 
 /** Canonical HTTP method ordering used for deterministic output. */
 export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS'] as const

@@ -4,7 +4,7 @@
  */
 
 import { stringify } from 'yaml'
-import type { ApiDoc, ApiOperation, ApiParam } from './types.js'
+import type { ApiDoc, ApiOperation, ApiParam } from './types'
 
 function buildParameter(param: ApiParam): Record<string, unknown> {
   const p: Record<string, unknown> = {

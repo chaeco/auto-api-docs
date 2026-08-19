@@ -6,7 +6,7 @@
  * `options.zodToJsonSchema` without this module ever being evaluated.
  */
 
-import type { Schema, ZodSchemaLike } from './types.js'
+import type { Schema, ZodSchemaLike } from './types'
 
 /**
  * Dynamically import `zod-to-json-schema` from the consumer's node_modules

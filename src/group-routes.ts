@@ -3,7 +3,7 @@
  * 为 HTML、Postman、Markdown 输出提供分组逻辑。
  */
 
-import type { ApiOperation } from './types.js'
+import type { ApiOperation } from './types'
 
 /** Deterministic ordering for groups: sort by name, 'Default' last. */
 function sortGroups<T>(groups: Array<{ name: string } & T>): Array<{ name: string } & T> {

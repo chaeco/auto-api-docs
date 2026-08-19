@@ -2,8 +2,8 @@ import { mkdtempSync, readFileSync, existsSync, readdirSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { parse } from 'yaml'
-import { autoApiDocs } from '../auto-api-docs.js'
-import { createMockApp, basicRoutes } from './fixtures.js'
+import { autoApiDocs } from '../auto-api-docs'
+import { createMockApp, basicRoutes } from './fixtures'
 
 function makeTempDir(): string {
   return mkdtempSync(join(tmpdir(), 'auto-api-docs-test-'))

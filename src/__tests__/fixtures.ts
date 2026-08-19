@@ -4,7 +4,7 @@
  */
 
 import { z } from 'zod'
-import type { ApiRouteInfo } from '../types.js'
+import type { ApiRouteInfo } from '../types'
 
 /** Shared paths with multiple methods, mixed auth, and basic meta. */
 export const basicRoutes: ApiRouteInfo[] = [

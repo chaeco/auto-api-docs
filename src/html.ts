@@ -6,8 +6,8 @@
  * and `<script>`, system font stack, dark/light theme, search, and tag filters.
  */
 
-import type { ApiDoc, ApiOperation, ApiParam } from './types.js'
-import { groupOperations } from './group-routes.js'
+import type { ApiDoc, ApiOperation, ApiParam } from './types'
+import { groupOperations } from './group-routes'
 
 /** Method badge colors (PATCH purple, HEAD/OPTIONS slate, etc.). */
 const METHOD_COLORS: Record<string, string> = {

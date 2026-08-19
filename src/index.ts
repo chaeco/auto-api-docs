@@ -1,12 +1,12 @@
 // Main exports
 // 主要导出
-export { generateApiDocs } from './generate.js'
-export { autoApiDocs } from './auto-api-docs.js'
+export { generateApiDocs } from './generate'
+export { autoApiDocs } from './auto-api-docs'
 
 // Load the optional RouteMeta augmentation so it is active whenever the
 // package types are loaded.
 // 加载可选的 RouteMeta 类型增强，使类型加载即生效。
-export type { RouteMeta } from './route-meta-augmentation.js'
+export type { RouteMeta } from './route-meta-augmentation'
 export type {
   // options
   ApiDocsOptions,
@@ -35,4 +35,4 @@ export type {
   ApiRequestBody,
   // filtering
   GroupBy,
-} from './types.js'
+} from './types'

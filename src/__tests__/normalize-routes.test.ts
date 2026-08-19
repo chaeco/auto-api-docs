@@ -1,5 +1,5 @@
-import { normalizeRoutes, buildApiDoc } from '../normalize-routes.js'
-import { basicRoutes, richRoutes, edgeRoutes } from './fixtures.js'
+import { normalizeRoutes, buildApiDoc } from '../normalize-routes'
+import { basicRoutes, richRoutes, edgeRoutes } from './fixtures'
 
 describe('normalizeRoutes', () => {
   it('maps routes to operations with defaults', async () => {

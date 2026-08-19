@@ -1,6 +1,6 @@
-import { normalizeRoutes, buildApiDoc } from '../normalize-routes.js'
-import { generateMarkdown } from '../markdown.js'
-import { basicRoutes, richRoutes } from './fixtures.js'
+import { normalizeRoutes, buildApiDoc } from '../normalize-routes'
+import { generateMarkdown } from '../markdown'
+import { basicRoutes, richRoutes } from './fixtures'
 
 async function docFor(routes: typeof basicRoutes, options: Record<string, unknown> = {}) {
   const { operations } = await normalizeRoutes(routes, options)

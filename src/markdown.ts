@@ -3,8 +3,8 @@
  * Markdown 文档生成器。
  */
 
-import type { ApiDoc, ApiOperation, ApiParam } from './types.js'
-import { groupOperations } from './group-routes.js'
+import type { ApiDoc, ApiOperation, ApiParam } from './types'
+import { groupOperations } from './group-routes'
 
 function schemaText(schema: Record<string, unknown>): string {
   try {
