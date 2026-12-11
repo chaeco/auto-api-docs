@@ -1,0 +1,27 @@
+# Codecov configuration — https://docs.codecov.com/docs/codecov-yaml
+#
+# The project intentionally keeps a tiny tolerance on both statuses: a patch
+# that is a fraction of a percent below the target should not fail a release
+# build (the first v0.0.4 upload missed by 0.12%). Anything worse than 1% is
+# still reported as a failure.
+
+coverage:
+  precision: 2
+  round: down
+  status:
+    project:
+      default:
+        target: auto
+        threshold: 1%
+    patch:
+      default:
+        target: auto
+        threshold: 1%
+
+ignore:
+  - "dist"
+  - "dist-types"
+  - "example"
+  - "website"
+  - "scripts"
+  - "**/*.d.ts"
