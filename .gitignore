@@ -13,7 +13,8 @@ example/docs/
 .env.local
 coverage/
 
-# Local AI assistant files (not published)
-AGENTS.md
+# Local AI assistant files
+# AGENTS.md 随包发布（见 package.json 的 files），因此不忽略
+# AGENTS.md
 .agents/
 .alma-snapshots

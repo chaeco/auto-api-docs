@@ -21,7 +21,10 @@
     "scripts/init-skills.js",
     "CHANGELOG.md",
     "README.md",
-    "README-zh.md"
+    "README-zh.md",
+    "llms.txt",
+    "llms-full.txt",
+    "AGENTS.md"
   ],
   "bin": {
     "auto-api-docs": "scripts/init-skills.js",
@@ -34,7 +37,9 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "prepack": "npm run build",
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
-    "test:coverage": "node --experimental-vm-modules node_modules/jest/bin/jest.js --coverage"
+    "test:coverage": "node --experimental-vm-modules node_modules/jest/bin/jest.js --coverage",
+    "docs:llms": "node scripts/build-llms.mjs",
+    "docs:llms:check": "node scripts/build-llms.mjs --check"
   },
   "dependencies": {
     "yaml": "^2.9.1"
