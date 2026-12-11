@@ -4,7 +4,7 @@ import type { Schema } from '../types'
 
 // ESM requires the mock to be registered before the module under test is loaded,
 // so resolve-schema must be imported dynamically inside each test.
-jest.unstable_mockModule('../zod-loader.js', () => ({
+jest.unstable_mockModule('../zod-loader', () => ({
   loadZodToJsonSchema: jest.fn(),
 }))
 

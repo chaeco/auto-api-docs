@@ -34,11 +34,10 @@ function createMockApp() {
 async function main() {
   const { app, routes } = createMockApp()
 
-  // Register routes with auto-router.
+  // Register routes with auto-router (0.4+: registration only, auth is middleware).
   const router = autoRouter({
     dir: './controllers',
     prefix: '/api',
-    defaultRequiresAuth: false,
   })
   await router(app)
 

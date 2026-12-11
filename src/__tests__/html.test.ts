@@ -28,12 +28,13 @@ describe('html', () => {
     expect(html).toContain('<script>')
   })
 
-  it('embeds route data as JSON', async () => {
+  it('does not embed a duplicate JSON copy of every operation', async () => {
     const doc = await docFor(basicRoutes)
     const html = generateHtml(doc, 'tag')
-    expect(html).toContain('const API = {')
-    expect(html).toContain('/api/users')
-    expect(html).toContain('List all users')
+    // The payload was never read by the page and accounted for ~1/3 of the file.
+    expect(html).not.toContain('const API =')
+    // Search text is rendered once, straight into the markup.
+    expect(html).toContain('data-search="get /api/users list all users')
   })
 
   it('renders method badges with distinct colors', async () => {
@@ -52,6 +53,25 @@ describe('html', () => {
     expect(html).toContain('data-tag="Auth"')
     expect(html).toContain('data-tag="Posts"')
     expect(html).toContain('data-tag="__all__"')
+  })
+
+  it('only renders chips for groups that actually own a section', async () => {
+    const doc = await docFor([
+      { method: 'GET', path: '/api/users', meta: { tags: ['Users', 'CRUD'] } },
+      { method: 'GET', path: '/api/health' },
+    ])
+    const html = generateHtml(doc, 'tag')
+    const chips = [...html.matchAll(/class="chip[^"]*" data-tag="([^"]*)"/g)].map(m => m[1])
+    expect(chips).toEqual(['__all__', 'Users', 'Default'])
+    expect(html).not.toContain('data-tag="CRUD"')
+  })
+
+  it('restores the persisted theme / OS preference before first paint', async () => {
+    const doc = await docFor(basicRoutes)
+    const html = generateHtml(doc, 'tag')
+    expect(html).toContain("localStorage.getItem('api-docs-theme')")
+    expect(html).toContain('prefers-color-scheme')
+    expect(html).toContain('<body>')
   })
 
   it('uses tabular-nums for the stats row', async () => {

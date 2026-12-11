@@ -5,6 +5,7 @@
 
 import { stringify } from 'yaml'
 import type { ApiDoc, ApiOperation, ApiParam } from './types'
+import { compareStrings } from './http-methods'
 
 function buildParameter(param: ApiParam): Record<string, unknown> {
   const p: Record<string, unknown> = {
@@ -61,14 +62,21 @@ function buildOperation(op: ApiOperation): Record<string, unknown> {
   return operation
 }
 
-/** Build the full OpenAPI spec object from the normalized document. */
+/**
+ * Build the full OpenAPI spec object from the normalized document.
+ *
+ * Paths that normalize to the same `openapiPath` are reported by the
+ * normalizer; here the first operation wins so output stays deterministic.
+ */
 export function buildOpenApiSpec(apiDoc: ApiDoc): Record<string, unknown> {
   const paths: Record<string, unknown> = {}
   const hasAuth = apiDoc.operations.some(op => op.requiresAuth)
 
   for (const op of apiDoc.operations) {
     const pathItem = (paths[op.openapiPath] ??= {}) as Record<string, unknown>
-    pathItem[op.method.toLowerCase()] = buildOperation(op)
+    const method = op.method.toLowerCase()
+    if (method in pathItem) continue
+    pathItem[method] = buildOperation(op)
   }
 
   const spec: Record<string, unknown> = {
@@ -89,6 +97,17 @@ export function buildOpenApiSpec(apiDoc: ApiDoc): Record<string, unknown> {
   if (hasAuth) {
     ;(spec.components as Record<string, unknown>).securitySchemes = {
       bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
+    }
+  }
+
+  if (apiDoc.schemas) {
+    // Sort by name so JSON/YAML output does not depend on route registration
+    // order once operations themselves are sorted.
+    const names = Object.keys(apiDoc.schemas).sort(compareStrings)
+    if (names.length > 0) {
+      const schemas: Record<string, unknown> = {}
+      for (const name of names) schemas[name] = apiDoc.schemas[name]
+      ;(spec.components as Record<string, unknown>).schemas = schemas
     }
   }
 

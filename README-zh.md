@@ -26,6 +26,8 @@
 npm install @chaeco/auto-api-docs
 ```
 
+仅支持 ESM（Node 18+），与 `@chaeco/auto-router` 一致；请使用 `import`，不要用 `require()`。
+
 如果路由 meta 中使用 zod schema，还需安装转换器（本包绝不 import zod）：
 
 ```bash
@@ -37,10 +39,12 @@ npm install zod zod-to-json-schema
 本包内置 Claude Code 与 OpenAI Codex 的 AI 技能。安装后执行一次：
 
 ```bash
-npx @chaeco/auto-api-docs init-skills
+npx @chaeco/auto-api-docs init-skills            # 复制到当前项目
+npx @chaeco/auto-api-docs init-skills ./my-app   # 或指定目录
+npx @chaeco/auto-api-docs init-skills --force    # 强制刷新已有副本
 ```
 
-技能文件会复制到项目的 `.claude/skills/auto-api-docs/` 和 `.codex/skills/auto-api-docs/`。AI 工具在编写路由时会遵循 schema 声明规范与最佳实践。
+技能文件会复制到项目的 `.claude/skills/auto-api-docs/` 和 `.codex/skills/auto-api-docs/`。AI 工具在编写路由时会遵循 schema 声明规范与最佳实践。已有副本默认不覆盖；升级时加 `--force` 刷新。
 
 ---
 
@@ -150,9 +154,10 @@ export default createHandler(
 | `tags` | `string[]` | 文档分组的逻辑标签（`Auth`、`Users`、`Posts` …） |
 | `operationId` | `string` | 显式 OpenAPI operationId |
 | `deprecated` | `boolean` | 标记该操作为弃用 |
+| `requiresAuth` | `boolean` | 仅用于文档的保护标记（auto-router 0.4+ 不再解析鉴权） |
 | `requestBody` | `Schema \| zod \| RequestBodySpec` | 请求体 schema |
-| `queryParams` | `Record<string, ParamSpec> \| Schema \| zod` | 查询参数 |
-| `pathParams` | `Record<string, ParamSpec>` | 路径参数元数据 |
+| `queryParams` | `Record<string, ParamSpec \| zod> \| Schema \| zod` | 查询参数 |
+| `pathParams` | `Record<string, ParamSpec \| zod>` | 路径参数元数据 |
 | `responses` | `Record<string, ResponseSpec>` | 以状态码为键的响应 schema（`'200'`、`'404'`、`'default'`） |
 
 `ParamSpec`：`{ description?, required?, type?, enum?, default?, example?, schema? }`，其中 `type` 支持 `'string' | 'number' | 'integer' | 'boolean'`。
@@ -173,7 +178,7 @@ requestBody: { schema: { type: 'object', required: ['name'], properties: { name:
 requestBody: { schema: z.object({ name: z.string() }) }
 ```
 
-zod schema 通过鸭子类型识别，并使用**你的** `node_modules` 中的 `zod-to-json-schema` 转换（因此针对你的 zod 实例运行，本包绝不 import zod）。若转换器缺失会给出明确的错误提示，也可自行注入（见 [自定义 zod 转换](#自定义-zod-转换)）。
+zod 3 schema 通过鸭子类型识别，并使用**你的** `node_modules` 中的 `zod-to-json-schema` 转换（因此针对你的 zod 实例运行，本包绝不 import zod）。若转换器缺失会给出明确的错误提示，也可自行注入（见 [自定义 zod 转换](#自定义-zod-转换)）。**zod 4** 同样通过注入支持：`zod-to-json-schema` 读不懂 zod 4 的内部结构，请改传 zod 原生的 `z.toJSONSchema`。
 
 > **类型增强：** 引入 `@chaeco/auto-api-docs` 会对 `@chaeco/auto-router` 的 `RouteMeta` 做类型增强，使上述字段在编写 `createHandler(fn, meta)` 时获得类型提示。
 
@@ -185,10 +190,11 @@ zod schema 通过鸭子类型识别，并使用**你的** `node_modules` 中的 
 
 - `openapi: '3.0.3'`，`servers[0].url` 取自 `baseUrl`。
 - 同一路径下的多个方法归组为一个 path item。
-- 仅当存在 `requiresAuth` 的路由时才生成 `components.securitySchemes.bearerAuth`；受保护操作带 `security: [{ bearerAuth: [] }]`，公开操作为 `security: []`。
+- 仅当存在受保护操作时才生成 `components.securitySchemes.bearerAuth`；受保护操作带 `security: [{ bearerAuth: [] }]`，公开操作为 `security: []`。保护状态来自路由 meta 中的 `requiresAuth`（旧版 auto-router 或手写 `RouteInfo[]` 也可放在路由对象上）。auto-router 0.4+ 不再自行判定路由权限，需要锁标记请在 meta 中声明。
 - `operationId` 自动推导（`GET /api/users/:userId` → `getApiUsersUserId`）或取 meta 值，并自动去重。
-- 路径参数（`:param` → `{param}`）恒为必填，默认 `{ type: 'string' }`，可由 `pathParams` 增强。
-- `requestBody`、`responses`、`tags`、`deprecated` 取自 meta；未识别的 meta 键原样透传到操作对象。
+- 路径参数恒为必填，默认 `{ type: 'string' }`；支持 `:param`、`:param?`、`:param(regex)`、`{param}` 与 `*`，可由 `pathParams` 增强。
+- `requestBody`、`responses`、`tags`、`deprecated` 取自 meta。不属于 OpenAPI 操作字段的 meta 键会被丢弃并给出警告；需要透传的自定义字段请加 `x-` 前缀（如 `x-scopes`）。
+- 转换器产生的本地 `$ref`（`zod-to-json-schema` 表达递归的方式）会被提升到 `components.schemas` 并改写为文档级指针，因此递归 schema 也能产出通过真实校验器的文档。
 
 ### 静态 HTML
 
@@ -201,14 +207,14 @@ zod schema 通过鸭子类型识别，并使用**你的** `node_modules` 中的 
 ### Postman Collection 2.1
 
 - 变量：`{{baseUrl}}`（取自 `baseUrl`）与 `{{token}}`。
-- 默认按标签分组（或按首个路径段，`groupBy: 'path'`）；未打标签的路由归入 `Default` 文件夹。
+- 默认按标签分组（或按路径段，`groupBy: 'path'`）；未打标签的路由归入 `Default` 文件夹。当所有路由共享首个路径段（如 `/api`）时，从下一段开始分组，避免只剩一个文件夹。
 - 受保护请求带 bearer 鉴权（`{{token}}`）；路径参数转为 URL 变量；可选查询参数默认禁用。
-- 有 `requestBody` 的请求会附带由 schema 推导出的 raw JSON 请求体。
+- `requestBody` 会按声明的 content type 生成：JSON → raw JSON 示例；`application/x-www-form-urlencoded` / `multipart/form-data` → 真实表单字段；其他类型 → raw 文本。
 
 ### Markdown
 
 - `# title`、描述、统计、Base URL、目录。
-- `## tag` → `### path` → `#### \`METHOD /path\``；参数/查询表格、请求体 JSON 代码块、响应表格。
+- `## tag` → `#### \`METHOD /path\``；参数/查询表格、请求体 JSON 代码块、响应表格。
 - 未打标签的路由 → `## Default`。
 
 ---
@@ -231,6 +237,7 @@ app.extend(autoApiDocs({
   groupBy: 'tag',                       // 'tag' | 'path'
   logging: true,
   onLog: (level, msg) => myLogger[level](msg),
+  // formats: { openapi: true },         // 进阶设置；默认跟随 `outputs`
 }))
 ```
 
@@ -248,6 +255,8 @@ app.extend(autoApiDocs({
 }))
 ```
 
+相对路径会解析到 `outDir` 内，缺失的子目录会自动创建。被禁用的格式完全不会生成，因此只想要 `openapi.json` 的构建不会为 YAML/HTML/Markdown 序列化付出代价。
+
 ### 过滤
 
 - `includeTags` / `excludeTags` — 按标签交集保留/丢弃路由。
@@ -258,13 +267,18 @@ app.extend(autoApiDocs({
 
 ### 自定义 zod 转换
 
-面向受打包器约束的环境或 zod-4 用户，可传入自定义转换器：
+面向受打包器约束的环境，或想使用自己的转换器，可显式传入：
 
 ```typescript
+// zod 3
 import { zodToJsonSchema } from 'zod-to-json-schema'
+app.extend(autoApiDocs({ zodToJsonSchema: (schema) => zodToJsonSchema(schema) }))
 
+// zod 4 —— zod-to-json-schema 读不懂 zod 4 的内部结构，请改用 zod 内置转换器
+import { z.toJSONSchema } from 'zod'
+import type { ZodType } from 'zod'
 app.extend(autoApiDocs({
-  zodToJsonSchema: (schema) => zodToJsonSchema(schema),
+  zodToJsonSchema: (schema) => z.toJSONSchema(schema as ZodType),
 }))
 ```
 
@@ -273,6 +287,10 @@ app.extend(autoApiDocs({
 ## 与 auto-router 集成
 
 `autoApiDocs` 读取 `app.$routes.all` —— 即 `autoRouter()` / `staticAutoRouter()` 填充的同一注册表。输入类型与 auto-router 的 `RouteInfo` **结构兼容**，无需强制转换或胶水代码。对 `@chaeco/auto-router` 无**运行时依赖**；若你未使用 auto-router，可将自己的 `RouteInfo[]` 传给 `generateApiDocs()`。
+
+auto-router **0.4+** 只负责注册路由，不再区分 public/protected，也不再执行鉴权。本包不受影响：在路由 meta 中写 `requiresAuth: true` 用于文档里的锁标记，鉴权交给应用自己的中间件。auto-router 看到该 meta 键会打印一条提示——这是预期行为，不影响文档生成。
+
+旧版 auto-router（0.3.x）还会把解析后的标记放在 `RouteInfo.requiresAuth` 上；两种来源都支持，路由级优先。
 
 ---
 
@@ -284,11 +302,13 @@ app.extend(autoApiDocs({
 
 ### generateApiDocs(input, options)
 
-纯生成器。`input` 为 app 对象 `{ $routes: { all: [...] } }` 或裸 `RouteInfo[]`。`options.formats` 为白名单（`{ openapi: true }` 仅生成 OpenAPI）。为空时抛出 `auto-api-docs: no routes found`。返回 `{ openapi?, html?, postman?, markdown?, openapiSpec?, postmanCollection?, warnings }`。
+纯生成器。`input` 为 app 对象 `{ $routes: { all: [...] } }` 或裸 `RouteInfo[]`。`options.formats` 为白名单（`{ openapi: true }` 仅生成 OpenAPI）。输入为空或不是路由结构时抛出 `auto-api-docs: no routes found`。返回 `{ openapi?, html?, postman?, markdown?, openapiSpec?, postmanCollection?, warnings, stats }`；`stats` 为过滤后实际生成的端点统计。
+
+`generateApiDocs` 用到的每个构建块也都导出（`normalizeRoutes`、`buildApiDoc`、`generateOpenApi`、`generateHtml`、`generatePostman`、`generateMarkdown`、`groupOperations` 等），便于自定义管线或只生成单一格式。
 
 ### 导出的类型
 
-`ApiDocsOptions`、`GenerateApiDocsOptions`、`AutoApiDocsOptions`、`ApiDocsOutputOptions`、`GeneratedDocs`、`GeneratedArtifacts`、`ApiRouteMeta`、`ApiRouteInfo`、`RouteRegistryLike`、`AppLike`、`ApiDocsSource`、`Schema`、`ZodSchemaLike`、`ParamSpec`、`ResponseSpec`、`RequestBodySpec`、`ApiDoc`、`ApiOperation`、`ApiParam`、`ApiResponse`、`ApiRequestBody`、`GroupBy`、`RouteMeta`。
+`ApiDocsOptions`、`GenerateApiDocsOptions`、`AutoApiDocsOptions`、`ApiDocsOutputOptions`、`GeneratedDocs`、`GeneratedArtifacts`、`ApiRouteMeta`、`ApiRouteInfo`、`RouteRegistryLike`、`AppLike`、`ApiDocsSource`、`Schema`、`ZodSchemaLike`、`ParamSpec`、`ResponseSpec`、`RequestBodySpec`、`ApiDoc`、`ApiDocStats`、`ApiOperation`、`ApiParam`、`ApiResponse`、`ApiRequestBody`、`GroupBy`、`RouteMeta`。
 
 ---
 

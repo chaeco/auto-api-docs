@@ -8,11 +8,12 @@
 example/
 ├── app.ts                    # 应用入口：注册路由 + 生成文档
 ├── controllers/              # 控制器目录（由 auto-router 扫描）
-│   ├── post-login.ts         # POST /api/login （zod 请求/响应 schema）
-│   ├── get-users.ts          # GET /api/users （queryParams + responses）
-│   ├── get-[userId]-posts.ts # GET /api/users/:userId/posts （pathParams）
-│   ├── delete-[id].ts        # DELETE /api/:id （deprecated + requiresAuth）
-│   └── get-settings.ts       # GET /api/settings （未打标签）
+│   ├── post-login.ts              # POST /api/login （zod 请求/响应 schema）
+│   ├── get-users.ts               # GET /api/users （queryParams + responses）
+│   ├── get-users-[userId]-posts.ts # GET /api/users/:userId/posts （pathParams）
+│   ├── post-users-[userId]-avatar.ts # POST /api/users/:userId/avatar （multipart + zod 参数简写）
+│   ├── delete-[id].ts             # DELETE /api/:id （deprecated + requiresAuth）
+│   └── get-settings.ts            # GET /api/settings （未打标签）
 ├── docs/                     # 生成的文档输出目录
 │   ├── openapi.json          # OpenAPI 3.0 (JSON)
 │   ├── openapi.yaml          # OpenAPI 3.0 (YAML)
@@ -31,11 +32,10 @@ cd example
 npm install
 ```
 
-注意：示例使用本地包 `@chaeco/auto-api-docs`（`file:..`）和 `@chaeco/auto-router`（`file:../../auto-router`），需要先构建这两个包：
+注意：`@chaeco/auto-router` 从 npm 安装（`^0.4.1`）；`@chaeco/auto-api-docs` 使用本地包（`file:..`），因此需要先构建主包：
 
 ```bash
-cd ../auto-router && npm run build
-cd ../auto-api-docs && npm run build
+cd .. && npm install && npm run build
 cd example && npm install
 ```
 
@@ -93,5 +93,9 @@ export default createHandler(
   },
 )
 ```
+
+表单类请求体按声明的 content type 生成 Postman body（`multipart/form-data` 会得到 `formdata` 文件字段）；`pathParams` / `queryParams` 的值也可以直接写 zod schema。
+
+`delete-[id].ts` 的 `requiresAuth: true` 只用于文档中的锁标记：auto-router 0.4 起不再处理鉴权，运行时会打印一条提示，属预期行为。真实项目请自行挂鉴权中间件。
 
 详细 API 参考见主包的 [README](../README.md)。

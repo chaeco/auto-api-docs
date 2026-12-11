@@ -22,14 +22,9 @@ import { generateHtml } from './html'
 import { generatePostman } from './postman'
 import { generateMarkdown } from './markdown'
 
-function isAppLike(input: ApiDocsSource): input is AppLike {
-  return (
-    input !== null &&
-    typeof input === 'object' &&
-    !Array.isArray(input) &&
-    ('$routes' in input || !('method' in input))
-  )
-}
+const NO_ROUTES_MESSAGE =
+  'auto-api-docs: no routes found. Run autoRouter()/staticAutoRouter() first, ' +
+  'or pass a RouteInfo[] to generateApiDocs().'
 
 function isRegistry(routes: unknown): routes is RouteRegistryLike {
   return (
@@ -39,16 +34,30 @@ function isRegistry(routes: unknown): routes is RouteRegistryLike {
   )
 }
 
-/** Extract the RouteInfo[] from an app-like object or bare array. */
-function extractRoutes(input: ApiDocsSource): ApiRouteInfo[] | undefined {
+/**
+ * Extract the RouteInfo[] from an app-like object or bare array.
+ * Throws the same user-facing error for every unusable input instead of
+ * letting a non-iterable value reach the normalizer.
+ */
+function extractRoutes(input: ApiDocsSource): ApiRouteInfo[] {
   // Bare array is always a route list — never treat it as an app-like object,
   // regardless of its element shapes.
   if (Array.isArray(input)) return input
-  if (isAppLike(input)) {
-    const $routes = (input as AppLike).$routes
-    return isRegistry($routes) ? $routes.all : undefined
+  if (input !== null && typeof input === 'object') {
+    if ('$routes' in input) {
+      const $routes = (input as AppLike).$routes
+      if (isRegistry($routes) && $routes.all.length > 0) return $routes.all
+      throw new Error(NO_ROUTES_MESSAGE)
+    }
+    // A single route object passed by mistake is the most common shape here.
+    if ('method' in input || 'path' in input) {
+      throw new TypeError(
+        'auto-api-docs: expected a RouteInfo[] (or an app with $routes.all) but got a single route object. ' +
+          'Wrap it in an array: generateApiDocs([route]).',
+      )
+    }
   }
-  return input
+  throw new Error(NO_ROUTES_MESSAGE)
 }
 
 /**
@@ -62,14 +71,17 @@ export async function generateApiDocs(
   options: GenerateApiDocsOptions = {},
 ): Promise<GeneratedDocs> {
   const routes = extractRoutes(input)
-  if (!routes || routes.length === 0) {    throw new Error(
-      'auto-api-docs: no routes found. Run autoRouter()/staticAutoRouter() first, ' +
-        'or pass a RouteInfo[] to generateApiDocs().',
+  if (routes.length === 0) throw new Error(NO_ROUTES_MESSAGE)
+
+  const { operations, warnings, schemas } = await normalizeRoutes(routes, options)
+  if (operations.length === 0) {
+    warnings.push(
+      'All routes were filtered out (includeTags/excludeTags/includePaths/excludePaths); ' +
+        'the generated documents are empty.',
     )
   }
 
-  const { operations, warnings } = await normalizeRoutes(routes, options)
-  const apiDoc: ApiDoc = buildApiDoc(operations, options)
+  const apiDoc: ApiDoc = buildApiDoc(operations, options, schemas)
 
   const formats = options.formats
   // When `formats` is provided it acts as an allowlist — only the explicitly
@@ -80,7 +92,7 @@ export async function generateApiDocs(
   const wantMarkdown = formats ? (formats.markdown ?? false) : true
   const groupBy = options.groupBy ?? 'tag'
 
-  const result: GeneratedDocs = { warnings }
+  const result: GeneratedDocs = { warnings, stats: apiDoc.stats }
 
   if (wantOpenapi) {
     const openapi = generateOpenApi(apiDoc)

@@ -8,10 +8,15 @@
  *   app.extend(autoApiDocs({ outDir: './docs', baseUrl: 'http://localhost:3000' }))
  */
 
-import type { AppLike, AutoApiDocsOptions } from './types'
+import type { ApiDocsOutputOptions, AppLike, AutoApiDocsOptions } from './types'
 import { generateApiDocs } from './generate'
 import { writeApiDocs } from './write-files'
 import { createLogger } from './log'
+
+/** True when `outputs.openapi` asks for neither JSON nor YAML. */
+function isOpenapiFullyDisabled(openapi: ApiDocsOutputOptions['openapi']): boolean {
+  return typeof openapi === 'object' && openapi !== null && openapi.json === false && openapi.yaml === false
+}
 
 /**
  * Auto API docs plugin — factory function.
@@ -34,13 +39,23 @@ import { createLogger } from './log'
  * Usage / 使用方式:
  *   app.extend(autoApiDocs())                                    // all formats → ./docs
  *   app.extend(autoApiDocs({ outDir: './docs', baseUrl: 'http://localhost:3000' }))
- *   app.extend(autoApiDocs({ formats... outputs: { html: './docs/api.html' } }))
+ *   app.extend(autoApiDocs({ outputs: { html: './docs/api.html' } }))
  */
-export function autoApiDocs(options: AutoApiDocsOptions = {}): (app: any) => Promise<void> {
-  const outDir = options.outDir ?? './docs'
+export function autoApiDocs(options: AutoApiDocsOptions = {}): (app: AppLike) => Promise<void> {
+  // `outDir: ''` would resolve to the project root and scatter five files there.
+  const outDir = options.outDir?.trim() ? options.outDir.trim() : './docs'
   const outputs = options.outputs ?? {}
   const logging = options.logging ?? true
   const log = createLogger(options.onLog, logging)
+
+  // Only generate what will actually be written. Generating four formats and
+  // throwing three away wastes YAML/HTML serialization on every startup.
+  const formats = options.formats ?? {
+    openapi: outputs.openapi !== false && !isOpenapiFullyDisabled(outputs.openapi),
+    html: outputs.html !== false,
+    postman: outputs.postman !== false,
+    markdown: outputs.markdown !== false,
+  }
 
   return async function (app: AppLike) {
     if (!app) {
@@ -57,29 +72,31 @@ export function autoApiDocs(options: AutoApiDocsOptions = {}): (app: any) => Pro
 
     log('info', `🔄 Generating API documentation from ${$routes.all.length} routes…`)
 
-    const docs = await generateApiDocs(app, options)
+    const docs = await generateApiDocs(app, { ...options, formats })
+
+    for (const warning of docs.warnings) {
+      log('warn', `   ⚠️  ${warning}`)
+    }
 
     const result = writeApiDocs(docs, outputs, outDir, log)
     const written = result.files
 
-    const formats = [
+    const builtFormats = [
       docs.openapi && 'openapi',
       docs.html && 'html',
       docs.postman && 'postman',
       docs.markdown && 'markdown',
     ].filter((f): f is string => Boolean(f))
 
-    const tags = [...new Set(
-      $routes.all.flatMap(r => {
-        const t = r.meta?.tags
-        return Array.isArray(t) ? t.filter((x): x is string => typeof x === 'string') : []
-      }),
-    )]
+    const { stats } = docs
 
     log('info', `📋 API documentation generated:`)
-    log('info', `   Total: ${$routes.all.length} endpoints`)
-    log('info', `   Formats: ${formats.join(', ')}`)
-    if (tags.length > 0) log('info', `   Tags: ${tags.join(', ')}`)
+    log('info', `   Total: ${stats.total} endpoints (${stats.public} public, ${stats.protected} protected)`)
+    log('info', `   Formats: ${builtFormats.join(', ')}`)
+    if (stats.tags.length > 0) log('info', `   Tags: ${stats.tags.join(', ')}`)
     log('info', `   Output: ${outDir} (${written.length} file${written.length === 1 ? '' : 's'})`)
+    if (written.length === 0) {
+      log('warn', '   ⚠️  No files were written — every format is disabled in `outputs`.')
+    }
   }
 }

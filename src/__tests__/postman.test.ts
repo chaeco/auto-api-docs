@@ -30,7 +30,8 @@ describe('postman', () => {
     const doc = await docFor(basicRoutes)
     const collection = buildPostmanCollection(doc, 'path')
     const items = collection.item as Array<{ name: string }>
-    expect(items.map(i => i.name)).toEqual(['api'])
+    // '/api' is shared, so folders use the next path segment.
+    expect(items.map(i => i.name)).toEqual(['users'])
   })
 
   it('adds bearer auth to protected requests', async () => {
@@ -53,7 +54,12 @@ describe('postman', () => {
     const login = items.find(i => i.name === 'Auth')!.item.find(i => i.name === 'User login')!
     expect(login.request.body.mode).toBe('raw')
     expect(login.request.body.options.raw.language).toBe('json')
-    expect(JSON.parse(login.request.body.raw)).toHaveProperty('type', 'object')
+    // A body derived from the schema, not the JSON Schema itself.
+    const body = JSON.parse(login.request.body.raw) as Record<string, unknown>
+    expect(Object.keys(body)).toHaveLength(2)
+    expect(body.username).toBe('')
+    expect(Object.values(body).every(value => value === '')).toBe(true)
+    expect(login.request.body.raw).not.toContain('"type": "object"')
     expect(login.request.header).toContainEqual({ key: 'Content-Type', value: 'application/json' })
   })
 

@@ -149,6 +149,11 @@ interface AutoApiDocsOptions extends ApiDocsOptions {
     /** Output directory (default: './docs'). */
     outDir?: string;
     outputs?: ApiDocsOutputOptions;
+    /**
+     * Advanced: restrict which formats are built. Defaults to the formats that
+     * `outputs` will actually write, so disabled formats cost nothing.
+     */
+    formats?: GenerateApiDocsOptions['formats'];
     /** Whether to print generation logs (default: true). */
     logging?: boolean;
     /** Custom log sink, same contract as auto-router's `onLog`. */
@@ -168,9 +173,19 @@ interface GeneratedArtifacts {
     /** Raw Postman collection object for programmatic use. */
     postmanCollection?: Record<string, unknown>;
 }
+/** Counts describing the generated document (after filtering/sorting). */
+interface ApiDocStats {
+    total: number;
+    public: number;
+    protected: number;
+    /** All tags declared by the emitted operations, sorted. */
+    tags: string[];
+}
 /** Result of `generateApiDocs`. */
 type GeneratedDocs = GeneratedArtifacts & {
     warnings: string[];
+    /** Counts of the operations that actually made it into the document. */
+    stats: ApiDocStats;
 };
 /** A resolved parameter (path or query). */
 interface ApiParam {
@@ -227,12 +242,9 @@ interface ApiDoc {
     };
     baseUrl: string;
     operations: ApiOperation[];
-    stats: {
-        total: number;
-        public: number;
-        protected: number;
-        tags: string[];
-    };
+    /** Reusable schemas lifted from local `$ref`s → OpenAPI `components.schemas`. */
+    schemas?: Record<string, Schema>;
+    stats: ApiDocStats;
 }
 
 /**
@@ -283,21 +295,212 @@ declare function generateApiDocs(input: ApiDocsSource, options?: GenerateApiDocs
  * Usage / 使用方式:
  *   app.extend(autoApiDocs())                                    // all formats → ./docs
  *   app.extend(autoApiDocs({ outDir: './docs', baseUrl: 'http://localhost:3000' }))
- *   app.extend(autoApiDocs({ formats... outputs: { html: './docs/api.html' } }))
+ *   app.extend(autoApiDocs({ outputs: { html: './docs/api.html' } }))
  */
-declare function autoApiDocs(options?: AutoApiDocsOptions): (app: any) => Promise<void>;
+declare function autoApiDocs(options?: AutoApiDocsOptions): (app: AppLike) => Promise<void>;
+
+/**
+ * Normalize raw routes into the shared IR consumed by every format generator.
+ * 将原始路由归一化为各格式生成器共用的中间表示（IR）。
+ *
+ * The module is split into one builder per concern (path params, query params,
+ * request body, responses, extensions) so each rule is testable in isolation
+ * and `normalizeRoute` stays a readable orchestration step.
+ */
+
+/**
+ * Normalize raw routes into the shared IR: filter, dedupe, resolve schemas,
+ * derive params, and sort deterministically.
+ */
+declare function normalizeRoutes(routes: ApiRouteInfo[], options: ApiDocsOptions): Promise<{
+    operations: ApiOperation[];
+    warnings: string[];
+    schemas: Record<string, Schema>;
+}>;
+/** Build the full ApiDoc from operations + options (+ lifted schemas). */
+declare function buildApiDoc(operations: ApiOperation[], options: ApiDocsOptions, schemas?: Record<string, Schema>): ApiDoc;
+
+/**
+ * OpenAPI 3.0 spec generator — produces the spec object plus JSON and YAML strings.
+ * OpenAPI 3.0 规范生成器 — 输出规范对象以及 JSON/YAML 字符串。
+ */
+
+/**
+ * Build the full OpenAPI spec object from the normalized document.
+ *
+ * Paths that normalize to the same `openapiPath` are reported by the
+ * normalizer; here the first operation wins so output stays deterministic.
+ */
+declare function buildOpenApiSpec(apiDoc: ApiDoc): Record<string, unknown>;
+/** Serialize the spec to pretty JSON. */
+declare function toJson(spec: Record<string, unknown>): string;
+/** Serialize the spec to YAML (insertion-order preserving, no aliases). */
+declare function toYaml(spec: Record<string, unknown>): string;
+interface OpenApiResult {
+    spec: Record<string, unknown>;
+    json: string;
+    yaml: string;
+}
+/** Generate the full OpenAPI artifact set for the given document. */
+declare function generateOpenApi(apiDoc: ApiDoc): OpenApiResult;
+
+/**
+ * Self-contained static HTML documentation generator.
+ * 自包含的静态 HTML 文档生成器。
+ *
+ * The output is a single file with zero external resources: inline `<style>`
+ * and `<script>`, system font stack, dark/light theme, search, and tag filters.
+ */
+
+/** Generate the self-contained HTML document for the given ApiDoc. */
+declare function generateHtml(apiDoc: ApiDoc, groupBy: 'tag' | 'path'): string;
+
+/**
+ * Postman Collection v2.1 generator.
+ * Postman Collection v2.1 生成器。
+ */
+
+/** Build the full Postman collection v2.1 object. */
+declare function buildPostmanCollection(apiDoc: ApiDoc, groupBy: 'tag' | 'path'): Record<string, unknown>;
+/** Generate the Postman collection JSON string for the given document. */
+declare function generatePostman(apiDoc: ApiDoc, groupBy: 'tag' | 'path'): {
+    collection: Record<string, unknown>;
+    json: string;
+};
+
+/**
+ * Markdown documentation generator.
+ * Markdown 文档生成器。
+ */
+
+/** Generate the Markdown document for the given ApiDoc. */
+declare function generateMarkdown(apiDoc: ApiDoc, groupBy: 'tag' | 'path'): string;
+
+/**
+ * Group operations for HTML, Postman, and Markdown output.
+ * 为 HTML、Postman、Markdown 输出提供分组逻辑。
+ */
+
+type Group = {
+    name: string;
+    operations: ApiOperation[];
+};
+/** Group operations by their first tag (untagged → 'Default'). */
+declare function groupByTag(operations: ApiOperation[]): Group[];
+/**
+ * Group operations by path segment (root → 'Default').
+ *
+ * A global router prefix (`prefix: '/api'`) would otherwise collapse every
+ * endpoint into a single `api` folder, which makes the option useless. So when
+ * *all* operations share the same first segment, grouping starts at the next
+ * segment; a route with only the shared prefix lands in 'Default'.
+ */
+declare function groupByPath(operations: ApiOperation[]): Group[];
+/** Group by the configured strategy. */
+declare function groupOperations(operations: ApiOperation[], groupBy: 'tag' | 'path'): Group[];
+
+/**
+ * Path helpers: framework-style paths → OpenAPI-style paths, plus path-parameter
+ * name extraction.
+ * 路径工具：框架风格路径 → OpenAPI 风格路径，以及路径参数名提取。
+ *
+ * Supported parameter syntaxes / 支持的参数写法：
+ * - Express/Koa: `:id`, optional `:id?`, constrained `:id(\d+)`
+ * - OpenAPI/other frameworks: `{id}` (left untouched)
+ * - Wildcards: `*` (mapped to `{wildcard}`)
+ */
+/**
+ * Convert a framework-style path to OpenAPI style, e.g.
+ * `/api/users/:id` → `/api/users/{id}`, `/api/u/:id?` → `/api/u/{id}`,
+ * `/api/u/:id(\d+)` → `/api/u/{id}`. Already-braced paths pass through.
+ */
+declare function convertPath(path: string): string;
+/**
+ * Extract parameter names in order, e.g.
+ * `/api/:userId/posts/:postId` → `['userId', 'postId']`.
+ * Accepts both `:param` and `{param}` spellings; duplicates are collapsed.
+ */
+declare function extractPathParams(path: string): string[];
+
+/**
+ * Match a route against a filter pattern — same semantics as @chaeco/auto-router.
+ * 匹配路由和过滤规则，语义与 @chaeco/auto-router 一致。
+ *
+ * Pattern formats / 规则格式：
+ * - Path only (matches all methods): '/api/users', '/api/admin/*'
+ * - Method + path (matches specific method): 'GET /api/users', 'POST /api/auth/login'
+ *
+ * Path matching / 路径匹配：
+ * - Exact match: '/api/users' matches only '/api/users' (a trailing slash is ignored)
+ * - Wildcard suffix: '/api/admin/*' matches '/api/admin/foo' and '/api/admin/foo/bar',
+ *   but NOT '/api/admin' itself.
+ */
+declare function matchesFilter(routePath: string, routeMethod: string, rawPattern: string): boolean;
+
+/**
+ * Schema resolution: detect zod schemas by duck-typing and convert them to
+ * JSON Schema without ever depending on zod or zod-to-json-schema at runtime.
+ */
+
+/**
+ * Duck-typed zod detection. Requires all of `_def`, `safeParse`, and `parse`
+ * to be present, which plain JSON Schema objects and param maps never satisfy.
+ * Covers z.object, primitives, arrays, enums, and effects (`.refine()`/`.transform()`).
+ */
+declare function isZodSchema(value: unknown): value is ZodSchemaLike;
+/**
+ * Resolve a schema value to a plain JSON Schema.
+ *
+ * - Plain JSON Schema → returned as-is.
+ * - zod schema → converted via `options.zodToJsonSchema` if provided, otherwise a
+ *   dynamic `import('zod-to-json-schema')` resolved from the consumer's node_modules
+ *   (so the user's own zod instance is used). Throws a descriptive error if the
+ *   converter is neither injected nor installed.
+ */
+declare function resolveSchema(value: Schema | ZodSchemaLike | undefined, options: {
+    zodToJsonSchema?: (schema: unknown) => Record<string, unknown>;
+}, label: string): Promise<Schema | undefined>;
+
+/**
+ * Normalize JSON Schema `$ref`s so the emitted OpenAPI 3.0 document is
+ * self-contained and valid.
+ * 将 JSON Schema 的 `$ref` 归一化，保证产出的 OpenAPI 3.0 文档自包含且合法。
+ *
+ * Converters such as `zod-to-json-schema` express recursion with *local*
+ * pointers (`$ref: '#/properties/root'`). A `$ref` is resolved against the
+ * OpenAPI **document** root, not the schema it lives in, so such a pointer is
+ * dangling once the schema is embedded under `paths/...`. We lift the target
+ * into `components.schemas` and rewrite the pointer to `#/components/schemas/X`.
+ */
+
+type SchemaRegistry = Map<string, Schema>;
+/**
+ * Rewrite local `$ref`s inside `schema` into `#/components/schemas/...`
+ * references, registering the targets in `registry`.
+ *
+ * `schema` is cloned; the caller's object is never mutated.
+ */
+declare function liftLocalRefs(schema: Schema, registry: SchemaRegistry, warnings?: string[]): Schema;
+/** Create a fresh registry for one generated document. */
+declare function createSchemaRegistry(): SchemaRegistry;
+
+/**
+ * HTTP method helpers shared by normalization and filtering.
+ * 归一化与过滤共用的 HTTP 方法工具。
+ *
+ * A single source of truth: the method order used for deterministic sorting and
+ * the set used to recognise `'GET /api/users'` filter patterns.
+ */
+/** Canonical HTTP method ordering used for deterministic output. */
+declare const HTTP_METHODS: readonly ["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS", "TRACE"];
 
 /**
  * Route metadata interface
- * Used to define additional properties of routes, such as permission authentication requirements
+ * Free-form metadata attached to a route via createHandler and carried through
+ * to the routes registry. The router never interprets it — authentication and
+ * authorization are the application's own middleware concern.
  */
 interface RouteMeta$1 {
-    /**
-     * Whether JWT authentication is required (default: false)
-     * true: This interface requires a valid JWT token
-     * false: This interface is public, no JWT authentication required
-     */
-    requiresAuth?: boolean;
     /** Route description */
     description?: string;
     /** Other custom metadata */
@@ -321,6 +524,8 @@ declare module '@chaeco/auto-router' {
     tags?: string[]
     operationId?: string
     deprecated?: boolean
+    /** Documented protection state. auto-router 0.4+ no longer classifies routes, so declare it here for lock markers. */
+    requiresAuth?: boolean
     requestBody?: unknown
     queryParams?: unknown
     pathParams?: unknown
@@ -330,5 +535,5 @@ declare module '@chaeco/auto-router' {
 
 type RouteMeta = RouteMeta$1
 
-export { autoApiDocs, generateApiDocs };
-export type { ApiDoc, ApiDocsOptions, ApiDocsOutputOptions, ApiDocsSource, ApiOperation, ApiParam, ApiRequestBody, ApiResponse, ApiRouteInfo, ApiRouteMeta, AppLike, AutoApiDocsOptions, GenerateApiDocsOptions, GeneratedArtifacts, GeneratedDocs, GroupBy, ParamSpec, RequestBodySpec, ResponseSpec, RouteMeta, RouteRegistryLike, Schema, ZodSchemaLike };
+export { HTTP_METHODS, autoApiDocs, buildApiDoc, buildOpenApiSpec, buildPostmanCollection, convertPath, createSchemaRegistry, extractPathParams, generateApiDocs, generateHtml, generateMarkdown, generateOpenApi, generatePostman, groupByPath, groupByTag, groupOperations, isZodSchema, liftLocalRefs, matchesFilter, normalizeRoutes, resolveSchema, toJson, toYaml };
+export type { ApiDoc, ApiDocStats, ApiDocsOptions, ApiDocsOutputOptions, ApiDocsSource, ApiOperation, ApiParam, ApiRequestBody, ApiResponse, ApiRouteInfo, ApiRouteMeta, AppLike, AutoApiDocsOptions, GenerateApiDocsOptions, GeneratedArtifacts, GeneratedDocs, GroupBy, ParamSpec, RequestBodySpec, ResponseSpec, RouteMeta, RouteRegistryLike, Schema, SchemaRegistry, ZodSchemaLike };

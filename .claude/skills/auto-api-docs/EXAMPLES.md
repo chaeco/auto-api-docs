@@ -67,7 +67,7 @@ export default createHandler(
 
 ## 4. Auth triggers bearerAuth
 
-Routes with `requiresAuth: true` (from meta or auto-router's `defaultRequiresAuth`) get:
+Documentation marks a route protected when it declares `requiresAuth: true` in its meta (auto-router 0.4+ no longer classifies routes for you) — that produces:
 
 - OpenAPI: `components.securitySchemes.bearerAuth` + per-op `security: [{ bearerAuth: [] }]`.
 - Postman: per-request bearer auth using `{{token}}`.
@@ -111,4 +111,32 @@ app.extend(autoApiDocs({
     html: 'api.html',
   },
 }))
+```
+
+## 9. Form uploads and zod param shorthand
+
+```typescript
+import { z } from 'zod'
+
+export default createHandler(handler, {
+  summary: 'Upload avatar',
+  tags: ['Files'],
+  pathParams: { userId: z.string().uuid() },          // bare zod = { schema }
+  queryParams: { overwrite: z.boolean().optional() },
+  requestBody: {
+    contentType: 'multipart/form-data',
+    schema: { type: 'object', properties: { file: { type: 'string' } } },
+  },
+  responses: { '201': { description: 'Created' } },
+})
+```
+
+`multipart/form-data` and `application/x-www-form-urlencoded` become real Postman form fields (`formdata` / `urlencoded`); JSON bodies become a JSON example; anything else is raw text.
+
+## 10. Shipping the AI skills
+
+```bash
+npx @chaeco/auto-api-docs init-skills            # into the current project
+npx @chaeco/auto-api-docs init-skills ./my-app   # into another folder
+npx @chaeco/auto-api-docs init-skills --force    # refresh after an upgrade
 ```

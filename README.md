@@ -26,6 +26,8 @@ Automatic API documentation generator for Node.js frameworks. Reads `@chaeco/aut
 npm install @chaeco/auto-api-docs
 ```
 
+ESM-only package (Node 18+), matching `@chaeco/auto-router`. Use `import`, not `require()`.
+
 Using zod schemas in route meta? Install the converter (this package never imports zod):
 
 ```bash
@@ -37,10 +39,12 @@ npm install zod zod-to-json-schema
 This package includes AI agent skills for Claude Code and OpenAI Codex. After installation, run this once:
 
 ```bash
-npx @chaeco/auto-api-docs init-skills
+npx @chaeco/auto-api-docs init-skills            # copy into the current project
+npx @chaeco/auto-api-docs init-skills ./my-app   # …or a specific directory
+npx @chaeco/auto-api-docs init-skills --force    # refresh an existing copy
 ```
 
-This copies skill files into your project's `.claude/skills/auto-api-docs/` and `.codex/skills/auto-api-docs/`. AI tools will then enforce schema-declaration conventions and best practices when writing routes.
+This copies skill files into your project's `.claude/skills/auto-api-docs/` and `.codex/skills/auto-api-docs/`. AI tools will then enforce schema-declaration conventions and best practices when writing routes. Existing copies are left untouched unless `--force` is passed, so upgrades never silently overwrite local edits.
 
 ---
 
@@ -150,9 +154,10 @@ export default createHandler(
 | `tags` | `string[]` | Logical grouping for docs (`Auth`, `Users`, `Posts`, …) |
 | `operationId` | `string` | Explicit OpenAPI operationId |
 | `deprecated` | `boolean` | Marks the operation deprecated |
+| `requiresAuth` | `boolean` | Docs-only protection marker (auto-router 0.4+ no longer resolves auth) |
 | `requestBody` | `Schema \| zod \| RequestBodySpec` | Request body schema |
-| `queryParams` | `Record<string, ParamSpec> \| Schema \| zod` | Query parameters |
-| `pathParams` | `Record<string, ParamSpec>` | Path parameter metadata |
+| `queryParams` | `Record<string, ParamSpec \| zod> \| Schema \| zod` | Query parameters |
+| `pathParams` | `Record<string, ParamSpec \| zod>` | Path parameter metadata |
 | `responses` | `Record<string, ResponseSpec>` | Response schemas keyed by status (`'200'`, `'404'`, `'default'`) |
 
 `ParamSpec`: `{ description?, required?, type?, enum?, default?, example?, schema? }` — `type` accepts `'string' | 'number' | 'integer' | 'boolean'`.
@@ -173,7 +178,7 @@ requestBody: { schema: { type: 'object', required: ['name'], properties: { name:
 requestBody: { schema: z.object({ name: z.string() }) }
 ```
 
-zod schemas are detected by duck-typing and converted with `zod-to-json-schema` resolved from **your** `node_modules` (so it runs against your zod instance). No zod import in this package. If the converter is missing you get a descriptive error, or you can inject your own (see [Customizing zod conversion](#customizing-zod-conversion)).
+zod 3 schemas are detected by duck-typing and converted with `zod-to-json-schema` resolved from **your** `node_modules` (so it runs against your zod instance). No zod import in this package. If the converter is missing you get a descriptive error, or you can inject your own (see [Customizing zod conversion](#customizing-zod-conversion)). **zod 4** is supported through the same injection point: `zod-to-json-schema` cannot read zod 4 internals, so pass zod's native `z.toJSONSchema`.
 
 > **Type augmentation:** importing `@chaeco/auto-api-docs` augments `@chaeco/auto-router`'s `RouteMeta` so the fields above are typed when you write `createHandler(fn, meta)`.
 
@@ -185,10 +190,11 @@ zod schemas are detected by duck-typing and converted with `zod-to-json-schema` 
 
 - `openapi: '3.0.3'`, `servers[0].url` from `baseUrl`.
 - Multiple methods grouped under one path item.
-- `components.securitySchemes.bearerAuth` added **only** when at least one route has `requiresAuth`; protected operations get `security: [{ bearerAuth: [] }]`, public ones `security: []`.
+- `components.securitySchemes.bearerAuth` added **only** when at least one operation is protected; protected operations get `security: [{ bearerAuth: [] }]`, public ones `security: []`. Protection comes from `requiresAuth` in route meta (or on the route object, for older auto-router versions / hand-built `RouteInfo[]`). auto-router 0.4+ no longer classifies routes itself, so declare `requiresAuth` in meta if you want the lock markers.
 - `operationId` derived (`GET /api/users/:userId` → `getApiUsersUserId`) or taken from meta, de-duplicated.
-- Path params (`:param` → `{param}`) always `required`, default `{ type: 'string' }`; enriched by `pathParams`.
-- `requestBody`, `responses`, `tags`, `deprecated` mapped from meta; unknown meta keys pass through to the operation object.
+- Path params are always `required` with a `{ type: 'string' }` fallback; `:param`, `:param?`, `:param(regex)`, `{param}` and `*` are all understood, and `pathParams` can enrich them.
+- `requestBody`, `responses`, `tags`, `deprecated` mapped from meta. Meta keys that are not valid OpenAPI operation fields are dropped with a warning; prefix custom keys with `x-` (e.g. `x-scopes`) to emit them as vendor extensions.
+- Converter-local `$ref`s (how `zod-to-json-schema` expresses recursion) are lifted into `components.schemas` and rewritten to document-relative pointers, so recursive schemas produce a document that real validators accept.
 
 ### Static HTML
 
@@ -201,14 +207,14 @@ zod schemas are detected by duck-typing and converted with `zod-to-json-schema` 
 ### Postman Collection 2.1
 
 - Variables: `{{baseUrl}}` (from `baseUrl`) and `{{token}}`.
-- Folder per tag (default) or per first path segment (`groupBy: 'path'`); untagged routes go to a `Default` folder.
+- Folder per tag (default) or per path segment (`groupBy: 'path'`); untagged routes go to a `Default` folder. When every route shares a leading segment (`/api`), grouping starts at the next one so the folders stay useful.
 - Protected requests get bearer auth (`{{token}}`); path params become URL variables; optional query params are disabled.
-- Requests with a `requestBody` include a raw JSON body derived from the schema.
+- `requestBody` becomes a body that matches the declared content type: JSON → a raw JSON example, `application/x-www-form-urlencoded` / `multipart/form-data` → real form fields, anything else → raw text.
 
 ### Markdown
 
 - `# title`, description, stats, base URL, table of contents.
-- `## tag` → `### path` → `#### \`METHOD /path\``; parameter/query tables, request-body JSON block, responses table.
+- `## tag` → `#### \`METHOD /path\``; parameter/query tables, request-body JSON block, responses table.
 - Untagged routes → `## Default`.
 
 ---
@@ -231,6 +237,7 @@ app.extend(autoApiDocs({
   groupBy: 'tag',                       // 'tag' | 'path'
   logging: true,
   onLog: (level, msg) => myLogger[level](msg),
+  // formats: { openapi: true },         // advanced; defaults follow `outputs`
 }))
 ```
 
@@ -248,6 +255,8 @@ app.extend(autoApiDocs({
 }))
 ```
 
+Relative paths are resolved inside `outDir` and any missing sub-directory is created. Disabled formats are not generated at all, so a docs build that only needs `openapi.json` does not pay for YAML/HTML/Markdown serialization.
+
 ### Filtering
 
 - `includeTags` / `excludeTags` — keep/drop routes whose tags intersect the list.
@@ -258,13 +267,19 @@ app.extend(autoApiDocs({
 
 ### Customizing zod conversion
 
-For bundler-constrained environments or zod-4 users, pass your own converter:
+For bundler-constrained environments, or to use your own converter, pass it explicitly:
 
 ```typescript
+// zod 3
 import { zodToJsonSchema } from 'zod-to-json-schema'
+app.extend(autoApiDocs({ zodToJsonSchema: (schema) => zodToJsonSchema(schema) }))
 
+// zod 4 — zod-to-json-schema does not understand zod 4 internals,
+// so use zod's built-in converter instead.
+import { z.toJSONSchema } from 'zod'
+import type { ZodType } from 'zod'
 app.extend(autoApiDocs({
-  zodToJsonSchema: (schema) => zodToJsonSchema(schema),
+  zodToJsonSchema: (schema) => z.toJSONSchema(schema as ZodType),
 }))
 ```
 
@@ -273,6 +288,10 @@ app.extend(autoApiDocs({
 ## Integration with auto-router
 
 `autoApiDocs` reads `app.$routes.all` — the same registry `autoRouter()` / `staticAutoRouter()` populate. The input type is **structurally compatible** with auto-router's `RouteInfo`, so no casts or glue code are needed. There is **no runtime dependency** on `@chaeco/auto-router`; if you don't use auto-router, pass your own `RouteInfo[]` to `generateApiDocs()`.
+
+auto-router **0.4+** only registers routes and no longer classifies them as public/protected (nor does it enforce auth). This package keeps working: put `requiresAuth: true` in route meta to document a lock, and enforce it with your own middleware in the app. auto-router prints a one-line warning when it sees that meta key — it is expected and harmless.
+
+Older auto-router versions (0.3.x) also expose the resolved flag on `RouteInfo.requiresAuth`; both sources are accepted, route-level first.
 
 ---
 
@@ -284,11 +303,13 @@ Returns a plugin `(app) => Promise<void>` for `app.extend()`. Reads `app.$routes
 
 ### generateApiDocs(input, options)
 
-Pure generator. `input` is an app-like `{ $routes: { all: [...] } }` or a bare `RouteInfo[]`. `options.formats` is an allowlist (`{ openapi: true }` → only OpenAPI). Throws `auto-api-docs: no routes found` when empty. Returns `{ openapi?, html?, postman?, markdown?, openapiSpec?, postmanCollection?, warnings }`.
+Pure generator. `input` is an app-like `{ $routes: { all: [...] } }` or a bare `RouteInfo[]`. `options.formats` is an allowlist (`{ openapi: true }` → only OpenAPI). Throws `auto-api-docs: no routes found` when the input is empty or not route-shaped. Returns `{ openapi?, html?, postman?, markdown?, openapiSpec?, postmanCollection?, warnings, stats }`; `stats` reflects the operations that survived filtering.
+
+Every building block used by `generateApiDocs` is exported too (`normalizeRoutes`, `buildApiDoc`, `generateOpenApi`, `generateHtml`, `generatePostman`, `generateMarkdown`, `groupOperations`, …) for custom pipelines and single-format generation.
 
 ### Exported types
 
-`ApiDocsOptions`, `GenerateApiDocsOptions`, `AutoApiDocsOptions`, `ApiDocsOutputOptions`, `GeneratedDocs`, `GeneratedArtifacts`, `ApiRouteMeta`, `ApiRouteInfo`, `RouteRegistryLike`, `AppLike`, `ApiDocsSource`, `Schema`, `ZodSchemaLike`, `ParamSpec`, `ResponseSpec`, `RequestBodySpec`, `ApiDoc`, `ApiOperation`, `ApiParam`, `ApiResponse`, `ApiRequestBody`, `GroupBy`, `RouteMeta`.
+`ApiDocsOptions`, `GenerateApiDocsOptions`, `AutoApiDocsOptions`, `ApiDocsOutputOptions`, `GeneratedDocs`, `GeneratedArtifacts`, `ApiRouteMeta`, `ApiRouteInfo`, `RouteRegistryLike`, `AppLike`, `ApiDocsSource`, `Schema`, `ZodSchemaLike`, `ParamSpec`, `ResponseSpec`, `RequestBodySpec`, `ApiDoc`, `ApiDocStats`, `ApiOperation`, `ApiParam`, `ApiResponse`, `ApiRequestBody`, `GroupBy`, `RouteMeta`.
 
 ---
 

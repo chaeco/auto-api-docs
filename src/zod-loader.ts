@@ -13,7 +13,11 @@ import type { Schema, ZodSchemaLike } from './types'
  * and convert a zod schema to a JSON Schema. Never imports zod itself.
  */
 export async function loadZodToJsonSchema(value: ZodSchemaLike): Promise<Schema> {
-  const mod = await import('zod-to-json-schema')
-  const convert = (mod.zodToJsonSchema ?? mod.default) as (schema: ZodSchemaLike) => Schema
-  return convert(value)
+  const mod: Record<string, unknown> = await import('zod-to-json-schema')
+  // Named export in ESM, but CJS interop can expose the callable as `default`.
+  const convert = typeof mod.zodToJsonSchema === 'function' ? mod.zodToJsonSchema : mod.default
+  if (typeof convert !== 'function') {
+    throw new Error('zod-to-json-schema did not expose a zodToJsonSchema() function')
+  }
+  return (convert as (schema: ZodSchemaLike) => Schema)(value)
 }

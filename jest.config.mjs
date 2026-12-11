@@ -10,8 +10,16 @@ export default {
       },
     ],
   },
+  // Only strip a literal `.js` suffix from relative specifiers (src uses
+
+  // extensionless imports; tests use `../x.js` so jest can resolve `../x.ts`).
+
+  // The regex must be double-escaped: in a JS string `\.` collapses to `.`,
+
+  // which would also match `.cjs`/`.mjs` inside node_modules and break zod.
+
   moduleNameMapper: {
-    '^(\.\.?/.*)\.js$': '$1',
+    '^(\\.{1,2}/.*)\\.js$': '$1',
   },
   testEnvironment: 'node',
   testMatch: ['<rootDir>/src/**/*.test.ts', '<rootDir>/src/**/*.spec.ts'],

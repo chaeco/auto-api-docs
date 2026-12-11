@@ -36,13 +36,14 @@ const docs = await generateApiDocs(app, { formats: { openapi: true } })
 | `description` | string | Longer description |
 | `tags` | string[] | Logical grouping (Auth, Users, …) |
 | `requestBody` | JSON Schema / zod / `{ schema, required?, description?, contentType? }` | Request body |
-| `queryParams` | `{ name: ParamSpec }` map or object schema | Query parameters |
-| `pathParams` | `{ name: ParamSpec }` map | Path parameter metadata |
+| `queryParams` | `{ name: ParamSpec \| zod }` map or object schema | Query parameters |
+| `pathParams` | `{ name: ParamSpec \| zod }` map | Path parameter metadata |
 | `responses` | `{ '200': { description, schema }, … }` | Response schemas |
 | `operationId` | string | Explicit OpenAPI operationId |
 | `deprecated` | boolean | Marks the operation deprecated |
+| `requiresAuth` | boolean | Docs-only protection marker (auto-router 0.4+ no longer resolves auth) |
 
-A `ParamSpec` is `{ description?, required?, type?, enum?, default?, example?, schema? }`.
+A `ParamSpec` is `{ description?, required?, type?, enum?, default?, example?, schema? }`; a bare zod schema is accepted as shorthand for `{ schema }`.
 
 zod schemas are accepted anywhere a JSON Schema is: `requestBody: z.object({...})`. They are duck-typed (`_def` + `safeParse` + `parse`) and converted with the consumer's `zod-to-json-schema`. **Never import zod in this package's source.**
 
@@ -50,10 +51,10 @@ zod schemas are accepted anywhere a JSON Schema is: `requestBody: z.object({...}
 
 | Format | Default file | Notes |
 |--------|-------------|-------|
-| OpenAPI | `openapi.json` + `openapi.yaml` | 3.0.3; `components.securitySchemes.bearerAuth` added when any route `requiresAuth` |
-| HTML | `index.html` | Single self-contained file, no CDN/external deps, dark/light theme, search |
-| Postman | `postman-collection.json` | Collection 2.1; `{{baseUrl}}` + `{{token}}` variables; folder per tag |
-| Markdown | `api.md` | Tag → path → method grouping |
+| OpenAPI | `openapi.json` + `openapi.yaml` | 3.0.3; `components.securitySchemes.bearerAuth` when any route `requiresAuth`; recursive `$ref`s lifted into `components.schemas` |
+| HTML | `index.html` | Single self-contained file, no CDN/external deps, persisted dark/light theme, search + tag chips |
+| Postman | `postman-collection.json` | Collection 2.1; `{{baseUrl}}` + `{{token}}`; bodies follow the media type (JSON / form / text) |
+| Markdown | `api.md` | Tag sections, then `#### METHOD /path`; table-safe and CJK-anchor-safe |
 
 ### Filtering
 
@@ -81,7 +82,7 @@ app.extend(autoApiDocs({ zodToJsonSchema: (s) => zodToJsonSchema(s) }))
 ```typescript
 app.extend(autoApiDocs({
   outputs: { html: 'docs/api.html', postman: false },
-  formats: { openapi: true, markdown: true },   // generateApiDocs only
+  formats: { openapi: true, markdown: true },   // optional; defaults to what outputs writes
 }))
 ```
 

@@ -155,6 +155,11 @@ export interface AutoApiDocsOptions extends ApiDocsOptions {
   /** Output directory (default: './docs'). */
   outDir?: string
   outputs?: ApiDocsOutputOptions
+  /**
+   * Advanced: restrict which formats are built. Defaults to the formats that
+   * `outputs` will actually write, so disabled formats cost nothing.
+   */
+  formats?: GenerateApiDocsOptions['formats']
   /** Whether to print generation logs (default: true). */
   logging?: boolean
   /** Custom log sink, same contract as auto-router's `onLog`. */
@@ -173,8 +178,21 @@ export interface GeneratedArtifacts {
   postmanCollection?: Record<string, unknown>
 }
 
+/** Counts describing the generated document (after filtering/sorting). */
+export interface ApiDocStats {
+  total: number
+  public: number
+  protected: number
+  /** All tags declared by the emitted operations, sorted. */
+  tags: string[]
+}
+
 /** Result of `generateApiDocs`. */
-export type GeneratedDocs = GeneratedArtifacts & { warnings: string[] }
+export type GeneratedDocs = GeneratedArtifacts & {
+  warnings: string[]
+  /** Counts of the operations that actually made it into the document. */
+  stats: ApiDocStats
+}
 
 // ---------------------------------------------------------------------------
 // Shared intermediate representation (IR)
@@ -231,5 +249,7 @@ export interface ApiDoc {
   info: { title: string; version: string; description?: string }
   baseUrl: string
   operations: ApiOperation[]
-  stats: { total: number; public: number; protected: number; tags: string[] }
+  /** Reusable schemas lifted from local `$ref`s → OpenAPI `components.schemas`. */
+  schemas?: Record<string, Schema>
+  stats: ApiDocStats
 }

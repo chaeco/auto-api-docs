@@ -15,6 +15,8 @@ declare module '@chaeco/auto-router' {
     tags?: string[]
     operationId?: string
     deprecated?: boolean
+    /** Documented protection state. auto-router 0.4+ no longer classifies routes, so declare it here for lock markers. */
+    requiresAuth?: boolean
     requestBody?: unknown
     queryParams?: unknown
     pathParams?: unknown

@@ -4,7 +4,7 @@
  */
 
 import { mkdirSync, writeFileSync } from 'fs'
-import { join, resolve } from 'path'
+import { dirname, join, resolve } from 'path'
 import type { ApiDocsOutputOptions, GeneratedDocs } from './types'
 import type { LogFn } from './log'
 
@@ -24,11 +24,24 @@ export function writeApiDocs(
   log: LogFn,
 ): WriteResult {
   const absoluteOut = resolve(outDir)
-  mkdirSync(absoluteOut, { recursive: true })
+  try {
+    mkdirSync(absoluteOut, { recursive: true })
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    throw new Error(`auto-api-docs: failed to create output directory ${absoluteOut}: ${reason}`)
+  }
 
   const written: string[] = []
   const write = (path: string, content: string) => {
-    writeFileSync(path, content, 'utf-8')
+    try {
+      // Custom output paths may point into a sub-directory that does not exist yet.
+      // Creating it here keeps the plugin from crashing at startup.
+      mkdirSync(dirname(path), { recursive: true })
+      writeFileSync(path, content, 'utf-8')
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      throw new Error(`auto-api-docs: failed to write ${path}: ${reason}`)
+    }
     written.push(path)
     log('info', `   📄 ${path}`)
   }
@@ -47,7 +60,10 @@ export function writeApiDocs(
     ) => {
       const sub = openapi && typeof openapi === 'object' ? openapi[key] : undefined
       if (sub === false) return
-      const path = typeof sub === 'string' ? resolve(absoluteOut, sub) : join(absoluteOut, defaultValue)
+      const path =
+        typeof sub === 'string' && sub.trim() !== ''
+          ? resolve(absoluteOut, sub)
+          : join(absoluteOut, defaultValue)
       write(path, content)
     }
 
@@ -68,7 +84,11 @@ export function writeApiDocs(
     const content = docs[key]
     if (content === undefined) continue
 
-    const path = typeof value === 'string' ? resolve(absoluteOut, value) : join(absoluteOut, defaultName)
+    // An empty string is not a filename; fall back to the conventional one.
+    const path =
+      typeof value === 'string' && value.trim() !== ''
+        ? resolve(absoluteOut, value)
+        : join(absoluteOut, defaultName)
     write(path, content)
   }
 

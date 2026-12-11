@@ -13,13 +13,13 @@
   "author": "iptodays",
   "license": "MIT",
   "dependencies": {
-    "@chaeco/auto-router": "file:../../auto-router",
+    "@chaeco/auto-router": "^0.4.1",
     "@chaeco/auto-api-docs": "file:..",
-    "zod": "^3.23.0"
+    "zod": "^3.25.76"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
-    "tsx": "^4.0.0",
-    "typescript": "^5.3.0"
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
   }
 }

@@ -16,3 +16,4 @@ coverage/
 # Local AI assistant files (not published)
 AGENTS.md
 .agents/
+.alma-snapshots

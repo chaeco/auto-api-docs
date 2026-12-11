@@ -177,9 +177,9 @@
             <tr><th>格式</th><th>产物</th><th>用途</th></tr>
           </thead>
           <tbody>
-            <tr><td><code>OpenAPI 3.0</code></td><td><code>openapi.json</code> / <code>openapi.yaml</code></td><td>Swagger UI、Stoplight、代码生成</td></tr>
+            <tr><td><code>OpenAPI 3.0</code></td><td><code>openapi.json</code> / <code>openapi.yaml</code></td><td>Swagger UI、Stoplight、代码生成；递归 schema 自动提升到 <code>components.schemas</code></td></tr>
             <tr><td><code>HTML</code></td><td><code>index.html</code></td><td>自包含单文件，搜索 + 标签过滤 + 深/浅色主题</td></tr>
-            <tr><td><code>Postman</code></td><td><code>postman-collection.json</code></td><td>Collection 2.1，内置 <code>{{baseUrl}}</code> / <code>{{token}}</code> 变量</td></tr>
+            <tr><td><code>Postman</code></td><td><code>postman-collection.json</code></td><td>Collection 2.1，内置 <code>{{baseUrl}}</code> / <code>{{token}}</code>，请求体按 content type 生成</td></tr>
             <tr><td><code>Markdown</code></td><td><code>api.md</code></td><td>按 tag 分组，版本控制友好</td></tr>
           </tbody>
         </table>
@@ -250,7 +250,7 @@
   <footer class="footer">
     <div class="footer__inner">
       <span class="brand"><span class="brand__mark" aria-hidden="true">{}</span> auto-api-docs</span>
-      <p>一套路由 · 四种文档 · 零运行时依赖</p>
+      <p>一套路由 · 四种文档 · 只依赖 yaml</p>
       <p class="footer__meta">MIT License · @chaeco/auto-api-docs</p>
     </div>
   </footer>

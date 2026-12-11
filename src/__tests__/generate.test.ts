@@ -31,7 +31,8 @@ describe('generateApiDocs', () => {
 
   it('passes groupBy to html/markdown/postman', async () => {
     const docs = await generateApiDocs(basicRoutes, { formats: { markdown: true }, groupBy: 'path' })
-    expect(docs.markdown).toContain('## api')
+    // '/api' is shared by every route, so grouping starts at the next segment.
+    expect(docs.markdown).toContain('## users')
   })
 
   it('collects warnings for duplicate routes', async () => {
