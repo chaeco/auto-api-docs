@@ -39,7 +39,8 @@
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
     "test:coverage": "node --experimental-vm-modules node_modules/jest/bin/jest.js --coverage",
     "docs:llms": "node scripts/build-llms.mjs",
-    "docs:llms:check": "node scripts/build-llms.mjs --check"
+    "docs:llms:check": "node scripts/build-llms.mjs --check",
+    "docs:readme": "node scripts/check-readme.mjs"
   },
   "dependencies": {
     "yaml": "^2.9.1"

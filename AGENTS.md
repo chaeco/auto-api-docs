@@ -46,6 +46,7 @@
 | `npm run test:coverage` | Same, with coverage into `coverage/`. |
 | `npm run docs:llms` | Regenerate `llms-full.txt` from the fixed file list. |
 | `npm run docs:llms:check` | Exit 1 when `llms-full.txt` does not match the current docs. |
+| `npm run docs:readme` | Validate `README.md` and the Chinese edition against the shared five-package README template: section order, fixed table headers, API heading shape, EN/ZH parity. |
 | `npm run prepack` | Runs `build` before packing/publishing. |
 | `cd example && npm install && npm run dev` | Run the demo app; it writes `example/docs/` via `file:..`, so build the package first. |
 
