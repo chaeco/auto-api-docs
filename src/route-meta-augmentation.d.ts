@@ -20,6 +20,11 @@ declare module '@chaeco/auto-router' {
     requestBody?: unknown
     queryParams?: unknown
     pathParams?: unknown
+    headerParams?: unknown
+    cookieParams?: unknown
+    security?: unknown
+    servers?: unknown
+    callbacks?: unknown
     responses?: unknown
   }
 }

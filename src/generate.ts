@@ -7,8 +7,11 @@
  * artifacts for the requested formats.
  */
 
+import { contractWarnings } from './contract-warnings'
 import type {
   ApiDoc,
+  ApiDocsOptions,
+  ContractResult,
   ApiDocsSource,
   ApiRouteInfo,
   AppLike,
@@ -16,6 +19,8 @@ import type {
   GenerateApiDocsOptions,
   RouteRegistryLike,
 } from './types'
+import { importOpenApi } from './import-openapi'
+import { matchesFilter } from './matches-filter'
 import { buildApiDoc, normalizeRoutes } from './normalize-routes'
 import { generateOpenApi } from './openapi'
 import { generateHtml } from './html'
@@ -60,28 +65,71 @@ function extractRoutes(input: ApiDocsSource): ApiRouteInfo[] {
   throw new Error(NO_ROUTES_MESSAGE)
 }
 
+/** Route adapters and OpenAPI import both terminate at one IR, before rendering. */
+export async function buildContract(
+  input: ApiDocsSource,
+  options: ApiDocsOptions = {},
+): Promise<ContractResult> {
+  if (input && !Array.isArray(input) && typeof input === 'object' &&
+    ('openapi' in input || ('operations' in input && 'info' in input && 'stats' in input))) {
+    const imported = 'openapi' in input
+      ? importOpenApi(input)
+      : { apiDoc: structuredClone(input as ApiDoc), warnings: [] as string[] }
+    const doc = imported.apiDoc
+    if (options.openapiVersion && options.openapiVersion !== (doc.openapiVersion ?? '3.0.3')) {
+      throw new TypeError('auto-api-docs: importing a document cannot convert its OpenAPI dialect')
+    }
+    const keys = ['components', 'webhooks', 'security', 'securitySchemes', 'servers'] as const
+    for (const key of keys) {
+      if (options[key] !== undefined) throw new TypeError('auto-api-docs: set ' + key + ' on the input document')
+    }
+    const retained = doc.operations.filter(op => {
+      const matches = (pattern: string) => matchesFilter(op.path, op.method, pattern)
+      return (!options.includeTags?.length || op.tags.some(tag => options.includeTags?.includes(tag))) &&
+        !op.tags.some(tag => options.excludeTags?.includes(tag)) &&
+        (!options.includePaths?.length || options.includePaths.some(matches)) && !options.excludePaths?.some(matches)
+    })
+    if (retained.length < doc.operations.length) {
+      const paths = new Set(retained.map(op => op.openapiPath))
+      doc.operations = retained
+      doc.stats = buildApiDoc(retained, {}).stats
+      doc.pathMetadata = Object.fromEntries(Object.entries(doc.pathMetadata ?? {}).filter(([key]) => paths.has(key)))
+      if (!retained.length) imported.warnings.push('All operations were filtered out.')
+    }
+    if (options.baseUrl?.trim()) {
+      doc.baseUrl = options.baseUrl.trim().replace(/\/+$/, '') || '/'
+      doc.servers = [{ url: doc.baseUrl }]
+    }
+    if (options.title?.trim()) doc.info.title = options.title.trim()
+    if (options.version?.trim()) doc.info.version = options.version.trim()
+    if (options.description?.trim()) doc.info.description = options.description.trim()
+    if (!('openapi' in input)) contractWarnings(doc, imported.warnings)
+    return imported
+  }
+
+  const routes = extractRoutes(input)
+  if (routes.length === 0) throw new Error(NO_ROUTES_MESSAGE)
+  const { operations, warnings, schemas } = await normalizeRoutes(routes, options)
+  if (!operations.length) {
+    warnings.push('All routes were filtered out (includeTags/excludeTags/includePaths/excludePaths); ' +
+      'the generated documents are empty.')
+  }
+  const apiDoc = buildApiDoc(operations, options, schemas)
+  contractWarnings(apiDoc, warnings)
+  return { apiDoc, warnings }
+}
+
 /**
  * Generate API documentation artifacts.
  *
- * @param input   An app-like object with `$routes.all`, or a bare RouteInfo[].
+ * @param input   A route registry app, bare route list, parsed OpenAPI object or ApiDoc.
  * @param options Shared generator options (title, version, baseUrl, filters, formats).
  */
 export async function generateApiDocs(
   input: ApiDocsSource,
   options: GenerateApiDocsOptions = {},
 ): Promise<GeneratedDocs> {
-  const routes = extractRoutes(input)
-  if (routes.length === 0) throw new Error(NO_ROUTES_MESSAGE)
-
-  const { operations, warnings, schemas } = await normalizeRoutes(routes, options)
-  if (operations.length === 0) {
-    warnings.push(
-      'All routes were filtered out (includeTags/excludeTags/includePaths/excludePaths); ' +
-        'the generated documents are empty.',
-    )
-  }
-
-  const apiDoc: ApiDoc = buildApiDoc(operations, options, schemas)
+  const { apiDoc, warnings } = await buildContract(input, options)
 
   const formats = options.formats
   // When `formats` is provided it acts as an allowlist — only the explicitly
@@ -100,7 +148,7 @@ export async function generateApiDocs(
     result.openapiSpec = openapi.spec
   }
   if (wantHtml) {
-    result.html = generateHtml(apiDoc, groupBy)
+    result.html = generateHtml(apiDoc, groupBy, { tryIt: options.htmlTryIt })
   }
   if (wantPostman) {
     const postman = generatePostman(apiDoc, groupBy)

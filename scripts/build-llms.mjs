@@ -25,6 +25,9 @@ const FILES = [
   'README-zh.md',
   'AGENTS.md',
   'example/README.md',
+  'docs/contract-checks.md',
+  'docs/publishing.md',
+  'docs/mature-workflow.md',
   'CHANGELOG.md',
 ]
 

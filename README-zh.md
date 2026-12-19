@@ -1,14 +1,19 @@
 # @chaeco/auto-api-docs
 
-读取 `@chaeco/auto-router` 启动时填充的路由注册表，基于你已书写的 meta 生成 OpenAPI 3.0（JSON + YAML）、自包含 HTML 页面、Postman Collection 2.1 与 Markdown —— 一份注册表、无需注解、无需第二份事实来源。
+从路由或已有 OpenAPI 3.0/3.1 规范生成交互文档、OpenAPI、Postman 和 Markdown。用同一份契约检查变更、生成类型化客户端和多版本参考页。
 
 [![npm version](https://badge.fury.io/js/%40chaeco%2Fauto-api-docs.svg)](https://badge.fury.io/js/%40chaeco%2Fauto-api-docs)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Node.js Version](https://img.shields.io/badge/node-%3E%3D18.0.0-brightgreen)](https://nodejs.org/)
 
+[安装](#安装) · [快速开始](#快速开始) · [API](#api) · [错误排查](#错误)
+
 **[English](./README.md) · [简体中文](./README-zh.md) · [更新日志](./CHANGELOG.md) · [llms.txt](./llms.txt) · [AGENTS.md](./AGENTS.md)**
 
 ## 安装
+
+<details open>
+<summary>安装方式与环境要求</summary>
 
 ```bash
 npm install @chaeco/auto-api-docs
@@ -16,15 +21,34 @@ npm install @chaeco/auto-api-docs
 
 仅支持 ESM（Node >= 18），与 `@chaeco/auto-router` 一致；请使用 `import`，不要用 `require()`。
 
-若在路由 meta 中使用 zod schema，需在**你的项目**里安装转换器 —— 本包绝不 import zod：
+使用 Zod 3 时，在你的项目里安装可选转换器。Zod 4 请改为注入原生转换器（见[行为说明](#行为)）。纯 JSON Schema 无需安装这两个包。
 
 ```bash
-npm install zod zod-to-json-schema
+npm install zod@3 zod-to-json-schema
 ```
 
 本包还内置 Claude Code 与 OpenAI Codex 的 agent skills；[行为](#行为) 记录了复制这些文件的 `init-skills` 子命令，[文档](#文档) 列出了相关文件。
 
+</details>
+
 ## 快速开始
+
+<details open>
+<summary>使用示例</summary>
+
+先用一个路由数组试跑。将以下内容保存为 `docs.mjs`，执行 `node docs.mjs`，无需启动框架。
+
+```js
+import { generateApiDocs } from '@chaeco/auto-api-docs'
+
+const docs = await generateApiDocs(
+  [{ method: 'GET', path: '/users/{userId}/posts/:id' }],
+  { formats: { openapi: true } },
+)
+console.log(docs.openapi.json)
+```
+
+**改为写文件：** 先注册路由，再为已有应用加载文档插件。
 
 ```typescript
 import { autoRouter } from '@chaeco/auto-router'
@@ -47,7 +71,7 @@ docs/
 └── api.md                   # Markdown 文档
 ```
 
-用浏览器打开 `docs/index.html`：搜索、分组过滤与深色/浅色主题切换无需任何服务端即可工作。
+用浏览器直接打开 `docs/index.html`。按 `/` 搜索、按分组筛选，或切换跟随系统、浅色与深色，无需启动服务。[公开示例](./website/example.html) 只供阅读。要[试发请求](#试发请求)，请在构建过的仓库根目录运行 `node example/try-it.mjs`。发布只读页面时设 `htmlTryIt: false`。
 
 不传 app 实例时，用纯函数完成同样的事 —— 产物以内存字符串返回，不写文件：
 
@@ -64,7 +88,39 @@ const docs = await generateApiDocs(app, { formats: { openapi: true } })
 
 可直接运行的演示见 [`example/`](example)：mock app 通过 auto-router 注册路由，meta 中包含 zod schema，`autoApiDocs()` 将全部格式写入 `./docs`；说明见 [`example/README.md`](example/README.md)。
 
+已有规范？可直接[导入并检查](#契约工作流)。想验证全流程，运行[本地目录示例](docs/mature-workflow.md)。契约检查、多版本文档与 TypeScript 客户端生成需要 0.1.0 或更高版本。
+
+</details>
+
+<details open>
+<summary><strong>架构图</strong></summary>
+
+插件读取 `app.$routes.all`；`generateApiDocs` 复用同一份模型且不写盘。可在归一化之前检查原始规范。
+
+```mermaid
+flowchart TD
+  Registry["应用路由注册表"] --> Generate["generateApiDocs"]
+  Routes["RouteInfo 数组"] --> Generate
+  Generate --> Normalize["buildContract：过滤与归一化"]
+  Normalize --> Model["ApiDoc 共享模型"]
+  Source["OpenAPI 3.0 / 3.1"] --> Import["importOpenApi / importOpenApiFile"]
+  Import --> Model
+  Source --> Gate["规则 / 变更 / 快照检查"]
+  Model --> Publish["多版本页面 / SDK / 审阅包"]
+  Model --> Render["按需渲染各格式"]
+  Render --> Spec["OpenAPI: JSON + YAML"]
+  Render --> Other["HTML / Postman / Markdown"]
+  Spec --> Artifacts["内存产物"]
+  Other --> Artifacts
+  Artifacts -->|插件| Files["writeApiDocs 写入文件"]
+```
+
+</details>
+
 ## API
+
+<details>
+<summary>配置、接口签名与类型</summary>
 
 两个入口覆盖常规用法：`autoApiDocs`（插件，写文件）与 `generateApiDocs`（纯函数，返回字符串）。它们用到的每个构建块都从包根导出，因此自定义管线可以在归一化之后停止，也可以只渲染单一格式。
 
@@ -78,13 +134,20 @@ const docs = await generateApiDocs(app, { formats: { openapi: true } })
 | --- | --- | --- | --- | --- |
 | `title` | `string` | `'API Documentation'` | 文档标题；空白回退到默认值。 | OpenAPI `info.title`、HTML `<h1>`/`<title>`、Postman `info.name`、Markdown `# title` |
 | `version` | `string` | `'1.0.0'` | 文档版本；空白回退到默认值。 | OpenAPI `info.version`、HTML 头部版本徽标、Postman `info.version`（不影响 Markdown） |
-| `description` | `string` | —（省略） | 文档描述；空白则省略。 | OpenAPI `info.description`、Postman `info.description`、Markdown 描述段落（不影响 HTML） |
-| `baseUrl` | `string` | `'http://localhost:3000'` | 服务地址；去掉尾部斜杠。 | OpenAPI `servers[0].url`、Postman `{{baseUrl}}` 变量与 `raw` URL、HTML 页脚、Markdown 的 `Base URL:` 行 |
+| `description` | `string` | —（省略） | 文档描述；空白则省略。 | OpenAPI `info.description`、Postman `info.description`、Markdown 描述段落、HTML 简介 |
+| `baseUrl` | `string` | `'http://localhost:3000'` | 服务地址；去掉尾部斜杠。 | OpenAPI `servers[0].url`、Postman `{{baseUrl}}` 变量与 `raw` URL、HTML 简介与请求地址、Markdown 的 `Base URL:` 行 |
+| `openapiVersion` | `'3.0.3' \| '3.1.0'` | `'3.0.3'` | 路由输出方言；导入保留源版本。 | OpenAPI |
+| `servers` | `ApiServer[]` | `[{ url: baseUrl }]` | 有序环境列表。同时提供 `baseUrl` 时，必须与变量展开后的首个地址一致。 | OpenAPI, HTML, Postman, Markdown |
+| `components` | `Record<string, unknown>` | — | 可复用的 OpenAPI 对象，包括命名 `schemas`。 | ApiDoc |
+| `securitySchemes` | `Record<string, Schema>` | — | 只放方案定义，不放凭据。覆盖组件里同名的方案。 | ApiDoc |
+| `security` | `ApiSecurityRequirement[]` | — | 全局文档默认值。操作可用 `[]` 显式公开。 | ApiDoc |
+| `webhooks` | `Record<string, unknown>` | — | 仅 3.1。只记录定义，不执行。 | OpenAPI, Markdown |
 | `includeTags` | `string[]` | —（全部路由） | 只保留标签与该列表有交集的路由；空数组等于不过滤。 | 四种格式（通过操作列表） |
 | `excludeTags` | `string[]` | —（不排除） | 丢弃标签与该列表有交集的路由。 | 四种格式 |
 | `includePaths` | `string[]` | —（全部路由） | 只保留至少匹配一条规则的路由。 | 四种格式 |
 | `excludePaths` | `string[]` | —（不排除） | 丢弃匹配任意一条规则的路由。 | 四种格式 |
-| `groupBy` | `'tag' \| 'path'` | `'tag'` | 分组策略。 | HTML 章节与 chip、Postman 文件夹、Markdown 章节（不影响 OpenAPI） |
+| `groupBy` | `'tag' \| 'path'` | `'tag'` | 分组策略。 | HTML 章节与导航、Postman 文件夹、Markdown 章节（不影响 OpenAPI） |
+| `htmlTryIt` | `boolean` | `true` | 允许手动发送请求。设为 `false` 时不生成表单和发送逻辑。 | 仅影响 HTML；不会强制启用 HTML 输出 |
 | `sort` | `boolean` | `true` | 按路径、再按方法顺序确定性排序；`false` 保留注册顺序。 | 四种格式 |
 | `zodToJsonSchema` | `(schema: unknown) => Record<string, unknown>` | —（动态 `import('zod-to-json-schema')`） | zod 转换注入点；绕过动态 import。 | 四种格式（通过解析后的 schema） |
 | `formats` | `Partial<Record<'openapi' \| 'html' \| 'postman' \| 'markdown', boolean>>` | 四种全开（`generateApiDocs`） | 白名单：缺失的键等于 `false`。 | 决定哪些产物存在 |
@@ -152,7 +215,7 @@ console.log(typeof plugin) // function
 
 | 参数 | 类型 | 必填 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
-| `input` | `ApiDocsSource` | 是 | — | app 对象 `{ $routes: { all } }` 或裸 `RouteInfo[]`。 |
+| `input` | `ApiDocsSource` | 是 | — | 注册表应用、路由数组、`ApiDoc` 或已解析的 OpenAPI 对象。 |
 | `options` | `GenerateApiDocsOptions` | 否 | `{}` | 生成器选项与 `formats` 白名单。 |
 
 **Returns** `Promise<GeneratedDocs>` —— `{ openapi?: { json, yaml }, html?: string, postman?: string, markdown?: string, openapiSpec?, postmanCollection?, warnings: string[], stats }`。未启用的格式对应键不存在，而不是 `undefined`。
@@ -166,16 +229,111 @@ const docs = await generateApiDocs([{ method: 'get', path: '/health' }], { forma
 console.log(docs.stats.total) // 1
 ```
 
+### `buildContract(input, options?) => Promise<ContractResult>`
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `input` | `ApiDocsSource` | 是 | — | 路由数组、注册表应用、ApiDoc 或解析后的 OpenAPI 对象。 |
+| `options` | `ApiDocsOptions` | 否 | `{}` | 过滤与元数据。导入时请在原文档中指定方言和组件。 |
+
+返回 `{ apiDoc, warnings }`，不生成文件。不会将已导入的文档转换为其他方言。
+
+### `importOpenApi(input) => ContractResult`
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `input` | `unknown` | 是 | — | 可信的 JSON、YAML 文本或解析后的对象，不读文件、不联网。 |
+
+规范化 3.0.x 或 3.1.x。`warnings` 列出不支持的字段与未解析的 schema 引用；无法解析的结构会抛出带位置的异常。
+
+### `importOpenApiFile(file, options?) => Promise<ContractResult>`
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `file` | `string` | 是 | — | 可信的本地规范文件。 |
+| `options` | `OpenApiFileOptions` | 否 | `{}` | 只有显式传入 `allowedRoots` 才允许引用根目录内的相对 JSON/YAML 文件。 |
+
+将本地引用合入同一份契约，最多 32 个文件，累计 16 MiB。绝不发起远端请求。
+
+### `lintOpenApi(input) => ContractReport`
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `input` | `unknown` | 是 | — | 规范化之前的 OpenAPI 对象。 |
+
+离线检查结构和策略，不是完整的 OpenAPI 验证器。
+
+### `diffOpenApi(previous, current) => ContractReport`
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `previous` | `unknown` | 是 | — | 解析后的基线。 |
+| `current` | `unknown` | 是 | — | 解析后的候选契约。 |
+
+报告已覆盖的破坏性变更。文档无效时不会比较，请先修复结构错误。
+
+### `snapshotOpenApi(input) => string`
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `input` | `unknown` | 是 | — | 有限、无环的 JSON 数据。 |
+
+按键名排序，保留数组顺序，结尾写入一个 LF。只返回文本。
+
+### `checkOpenApi(current, options?) => ContractReport`
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `current` | `unknown` | 是 | — | 解析后的候选契约。 |
+| `options` | `ContractCheckOptions` | 否 | `{}` | 可选 `baseline`、规范化的 `snapshot` 文本及 `failOnWarnings`。 |
+
+合并规则、快照漂移和变更检查。读取 `ok`、`diagnostics`，详见[契约检查](docs/contract-checks.md)。
+
+### `buildVersionManifest(sources, options?) => VersionManifest`
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `sources` | `readonly VersionSource[]` | 是 | — | 按顺序提供 `{ id, doc, label?, aliases? }`。 |
+| `options` | `VersionOptions` | 否 | `{}` | `defaultVersion` 可使用版本 ID 或别名。 |
+
+返回版本链接及公开操作搜索索引。版本 ID、别名不可冲突，单个版本内操作 ID 应唯一。
+
+### `generateVersionedDocs(sources, options?) => VersionBundle`
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `sources` | `readonly VersionSource[]` | 是 | — | 与版本清单使用同一组源文档。 |
+| `options` | `VersionOptions` | 否 | `{}` | 可选 `defaultVersion`、`groupBy` 和 `tryIt`。 |
+
+返回 `manifest` 和 `files`，包含 `versions.json`、版本页、别名与 `index.html`。不写盘、不部署。
+
+### `generateTypeScriptSdk(doc) => string`
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `doc` | `ApiDoc` | 是 | — | 已归一化的操作和 schema。 |
+
+返回类型化 fetch 客户端源码。不支持的特性可能令生成失败；编译前请确认[支持范围](docs/publishing.md)。
+
+### `buildReviewBundle(head, base?) => ReviewBundle`
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `head` | `ApiDoc` | 是 | — | 候选契约。 |
+| `base` | `ApiDoc` | 否 | — | 用于变更审阅的旧契约。 |
+
+返回报告、快照和包含 SHA-256 追溯信息的 JSON、Markdown 审阅文件，不发评论、不部署、不发布。
+
 ### `normalizeRoutes(routes, options) => Promise<{ operations, warnings, schemas }>`
 
 | 参数 | 类型 | 必填 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `routes` | `ApiRouteInfo[]` | 是 | — | 原始注册表条目。 |
-| `options` | `ApiDocsOptions` | 是 | — | 此处只消费 `sort` 与 `zodToJsonSchema`；过滤项也从同一对象读取。 |
+| `options` | `ApiDocsOptions` | 是 | — | 过滤、排序、方言、模型、安全默认值。 |
 
 **Returns** `Promise<{ operations: ApiOperation[]; warnings: string[]; schemas: Record<string, Schema> }>` —— 中间表示，以及从本地 `$ref` 提升出的 schema。
 
-**Throws** —— 仅 schema 转换错误；畸形条目变成警告。
+**Throws**：schema 转换失败或结构无法解析时抛错，可恢复的问题会写入 `warnings`。
 
 ```ts
 import { normalizeRoutes } from '@chaeco/auto-api-docs'
@@ -191,7 +349,7 @@ const { operations, warnings } = await normalizeRoutes([{ method: 'get', path: '
 | `options` | `ApiDocsOptions` | 是 | — | 读取 `title`、`version`、`description`、`baseUrl`。 |
 | `schemas` | `Record<string, Schema>` | 否 | — | 供 `components.schemas` 使用的提升 schema。 |
 
-**Returns** `ApiDoc` —— `{ info, baseUrl, operations, schemas?, stats }`；空白 `title`/`version` 回退到默认值，`baseUrl` 去掉尾部斜杠。
+**Returns** `ApiDoc` —— `{ info, baseUrl, operations, schemas?, stats, servers?, security?, securitySchemes?, components?, … }`；空白 `title`/`version` 回退到默认值，`baseUrl` 去掉尾部斜杠。
 
 **Throws** —— 不抛错。
 
@@ -224,7 +382,7 @@ const { json, yaml } = generateOpenApi(buildApiDoc([], {}))
 | --- | --- | --- | --- | --- |
 | `apiDoc` | `ApiDoc` | 是 | — | 归一化后的文档。 |
 
-**Returns** `Record<string, unknown>` —— OpenAPI 3.0.3 规范对象，不含序列化。
+**Returns** `Record<string, unknown>` —— OpenAPI 3.0 / 3.1 规范对象，不含序列化。
 
 **Throws** —— 不抛错。
 
@@ -267,12 +425,13 @@ import { toYaml } from '@chaeco/auto-api-docs'
 console.log(toYaml({ openapi: '3.0.3' })) // "openapi: 3.0.3\n"
 ```
 
-### `generateHtml(apiDoc, groupBy) => string`
+### `generateHtml(apiDoc, groupBy, options?) => string`
 
 | 参数 | 类型 | 必填 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `apiDoc` | `ApiDoc` | 是 | — | 归一化后的文档。 |
 | `groupBy` | `'tag' \| 'path'` | 是 | — | 分组方式；此层无默认值，`generateApiDocs` 传入 `options.groupBy ?? 'tag'`。 |
+| `options` | `{ tryIt?: boolean; versions?: VersionManifest; currentVersion?: string }` | 否 | `{}` | `tryIt: false` 生成只读文档。 |
 
 **Returns** `string` —— 含内联 CSS 与 JS 的完整 `<!DOCTYPE html>` 文档。
 
@@ -406,7 +565,7 @@ console.log(convertPath('/api/users/:id/posts/*')) // /api/users/{id}/posts/{wil
 | --- | --- | --- | --- | --- |
 | `path` | `string` | 是 | — | 框架风格或 OpenAPI 风格路径。 |
 
-**Returns** `string[]` —— 按出现顺序的参数名，已去重，`*` 追加 `wildcard`。
+**Returns** `string[]` —— 按出现顺序的参数名，已去重，`wildcard` 位于首个 `*` 段的位置；约束内的量词不计入参数。
 
 **Throws** —— 不抛错。
 
@@ -524,19 +683,46 @@ console.log(HTTP_METHODS[0]) // GET
 
 `ApiDocsOptions`、`GenerateApiDocsOptions`、`AutoApiDocsOptions`、`ApiDocsOutputOptions`、`GeneratedDocs`、`GeneratedArtifacts`、`ApiDocStats`、`ApiRouteMeta`、`ApiRouteInfo`、`RouteRegistryLike`、`AppLike`、`ApiDocsSource`、`Schema`、`SchemaRegistry`、`ZodSchemaLike`、`ParamSpec`、`ResponseSpec`、`RequestBodySpec`、`ApiDoc`、`ApiOperation`、`ApiParam`、`ApiResponse`、`ApiRequestBody`、`GroupBy`、`RouteMeta`。
 
+`ApiServer`、`ApiSecurityRequirement`、`ApiExample`、`ApiExamples`、`ApiMediaType`、`MediaTypeSpec`、`ContentRequestBodySpec`、`ContractResult`、`OpenApiFileOptions`、`ContractDiagnostic`、`ContractReport`、`ContractCheckOptions`、`VersionSource`、`VersionManifest`、`VersionOptions`、`VersionBundle`、`ReviewBundle`。
+
 中间表示类型（`ApiDoc`、`ApiOperation`、`ApiParam`、`ApiResponse`、`ApiRequestBody`）是归一化与各生成器之间的契约；导出它们是为了让自定义渲染器消费同一形状。
+
+</details>
 
 ## 行为
 
+文档应来自路由描述（`method`、`path`、可选的 `meta`），不能用 Worker 的运行时分发清单代替。各格式的输出文件需使用互不冲突的路径，包括在大小写不敏感的文件系统中；冲突会在写入前报告。即使 HTTP 路径未变，离线差异报告也会提示 SDK 的 `operationId` 变更，依赖 SDK 的项目可用 `failOnWarnings` 阻断发布。
+
+<details>
+<summary>运行机制与边界</summary>
+
+### 契约工作流
+
+已有解析对象时，先对原文档运行 `checkOpenApi`。可信本地文件可使用文件适配器。请先检查警告再采用输出。
+
+```ts
+import { importOpenApiFile, generateApiDocs, checkOpenApi } from '@chaeco/auto-api-docs'
+
+const { apiDoc, warnings } = await importOpenApiFile('./spec/api.yaml', {
+  allowedRoots: ['./spec'],
+})
+if (warnings.length) console.warn(warnings)
+const docs = await generateApiDocs(apiDoc, { htmlTryIt: false })
+const report = checkOpenApi(docs.openapiSpec)
+if (!report.ok) throw new Error(JSON.stringify(report.diagnostics))
+```
+
+`importOpenApi` 接受文本或对象。文件间引用必须显式授权目录，只支持本地 JSON/YAML，至多 32 个文件、合计 16 MiB。适配器解析容器引用，保留递归 schema 指针；合并继承参数、补齐默认值和缺省操作 ID，因此不是逐字节回写工具。不执行回调或 Webhook，不转译方言。参阅[契约规则](docs/contract-checks.md)和[版本、回滚与 SDK 限制](docs/publishing.md)。
+
 ### Output formats
 
-一份路由注册表产出四种产物。`openapi.json` 与 `openapi.yaml` 是同一份规范对象的两种序列化；`index.html` 是自包含页面（无 CDN、无 webfont、深色/浅色主题、搜索、分组过滤）；`postman-collection.json` 是带 bearer 鉴权与文件夹的 Collection 2.1；`api.md` 是带锚点目录的 GitHub 风格 Markdown。
+插件默认输出四种格式、五个文件。`openapi.json` 与 `openapi.yaml` 是同一份规范对象的两种序列化；`index.html` 是自包含页面（无 CDN、无 webfont、跟随系统/浅色/深色主题、搜索、分组过滤）；`postman-collection.json` 是带 bearer 鉴权与文件夹的 Collection 2.1；`api.md` 是带锚点目录的 GitHub 风格 Markdown。
 
 排序是确定的（`sort: true` 时先按路径、再按方法顺序），且输出中不含任何随运行变化的值，因此同一份注册表在任意机器上产生逐字节一致的文件。对 `@chaeco/auto-router` 无运行时依赖：携带 `$routes.all` 的 app 对象与裸 `RouteInfo[]` 等价（见 [Input contract](#input-contract)）。
 
 ### Input contract
 
-两个入口都接受携带 `app.$routes.all` 的 app 对象，或裸 `RouteInfo[]`。每个路由对象按下列字段读取：
+插件要求 `app.$routes.all`。纯生成器还接受路由数组、`ApiDoc` 和已解析的 OpenAPI 对象。路由字段如下：
 
 | 字段 | 类型 | 必填 | 读取方 | 说明 |
 | --- | --- | --- | --- | --- |
@@ -587,13 +773,15 @@ export default createHandler(
 | `summary` | `string` | `meta.description`，再退到 `"METHOD path"` | 简短操作标题。HTML 行标题与 Postman item 名使用它。 |
 | `description` | `string` | — | 更长的描述。与 `summary` 相同时从 OpenAPI 操作对象中省略。 |
 | `tags` | `string[]` | `[]` | 仅接受非空字符串。驱动 `includeTags`/`excludeTags` 与 `groupBy: 'tag'`。 |
-| `operationId` | `string` | 自动推导 | 显式 OpenAPI operationId；推导值重复时追加 `-2`、`-3` 后缀。 |
+| `operationId` | `string` | 自动推导 | 显式 ID 在完整来源中必须唯一。推导值冲突会给出警告，后缀在标签/路径过滤前确定。 |
 | `deprecated` | `boolean` | `false` | 在操作对象上加 `deprecated: true`，HTML/Markdown 加徽标，Postman 加 `(deprecated)`。 |
 | `requiresAuth` | `boolean` | `false` | 仅用于文档的保护标记：OpenAPI `security`、Postman bearer 鉴权、锁标记。auto-router 0.4+ 不做鉴权。 |
-| `requestBody` | `Schema \| ZodSchemaLike \| RequestBodySpec` | — | 请求体 schema 或 spec 对象。 |
+| `requestBody` | `Schema \| ZodSchemaLike \| RequestBodySpec \| ContentRequestBodySpec` | — | 请求体 schema 或 spec 对象。 |
 | `queryParams` | `Record<string, ParamSpec \| ZodSchemaLike> \| Schema \| ZodSchemaLike` | — | 查询参数：名字→spec 映射，或一个描述全部参数的 schema。 |
 | `pathParams` | `Record<string, ParamSpec \| ZodSchemaLike>` | — | 增强从路径模板推导出的参数。 |
 | `responses` | `Record<string, ResponseSpec>` | `{ default: { description: 'OK' } }` | 以状态码或 `default` 为键的响应。 |
+| `headerParams`, `cookieParams` | `Record<string, ParamSpec>` | — | 额外参数位置。Cookie 为元数据，不自动收集和发送。 |
+| `security`, `servers`, `callbacks` | `ApiSecurityRequirement[]`, `ApiServer[]`, `Record<string, unknown>` | — | 操作级策略、环境及回调定义。 |
 | `x-*` | `unknown` | — | 唯一会进入 OpenAPI 操作对象的其它键（vendor extension）。 |
 | 其它任意键 | `unknown` | — | 丢弃，并汇总为一条警告。 |
 
@@ -608,6 +796,8 @@ export default createHandler(
 | `enum` | `unknown[]` | — | 复制到 schema。 |
 | `default` | `unknown` | — | 复制到 schema。 |
 | `example` | `unknown` | — | 复制到 schema。 |
+| `examples` | `Record<string, ApiExample>` | — | 命名示例，与 `example` 二选一。 |
+| `style`, `explode` | `string`, `boolean` | — | OpenAPI 参数序列化定义。 |
 | 其它任意键 | `unknown` | — | 合并进参数的 schema 对象。 |
 
 `RequestBodySpec`：
@@ -625,7 +815,8 @@ export default createHandler(
 | --- | --- | --- | --- |
 | `description` | `string` | `'OK'` | 响应描述。 |
 | `schema` | `Schema \| ZodSchemaLike` | — | 变成 `content['application/json'].schema`。 |
-| `content` | `Record<string, Schema \| ZodSchemaLike>` | — | 媒体类型 → schema 映射；优先于 `schema`。 |
+| `content` | `Record<string, MediaTypeSpec>` | — | 媒体类型 → schema 映射；优先于 `schema`。 |
+| `headers`, `links` | `Record<string, unknown>` | — | 逐状态的响应头和链接定义。 |
 
 非对象的响应 spec 会被字符串化后写入 `description`。
 
@@ -643,9 +834,9 @@ export default createHandler(
 | `summary` | `meta.summary`，其次 `meta.description`，最后 `"METHOD path"`。 |
 | `description` | `meta.description`，与 `summary` 相同时丢弃。 |
 | `operationId` | `meta.operationId`，或由路径推导（`GET /api/users/:userId` → `getApiUsersUserId`）；重复时追加 `-2`、`-3`。 |
-| `security` 输入 | `requiresAuth` 先取路由对象，再取 meta，默认 `false`。 |
-| 路径转换 | `convertPath` 生成 `openapiPath`；冲突会被报告，第一条操作胜出。 |
-| 参数 | 先由路径模板生成路径参数，再由 meta 生成查询参数。 |
+| `security` 输入 | 依次读取路由 `requiresAuth`、`meta.requiresAuth`、`meta.security`、全局 `security`。旧版 true 代表 bearer；`[]` 或可选的匿名分支 `{}` 代表允许匿名访问。不执行鉴权。 |
+| 路径转换 | `convertPath` 生成 `openapiPath`；冲突时按最终顺序保留首条操作（`sort: false` 时按注册顺序），警告列明两条路由。 |
+| 参数 | 路径、查询、请求头及 Cookie 定义。 |
 | 请求体 | `meta.requestBody` → `ApiRequestBody`。 |
 | 响应 | `meta.responses` → `ApiResponse[]`，否则 `{ default: { description: 'OK' } }`。 |
 | 扩展 | 保留 `x-*` 键；其余未消费键丢弃并汇总为一条警告。 |
@@ -682,7 +873,7 @@ app.extend(autoApiDocs({
 | `/api/admin/*` | `/api/admin/foo`、`/api/admin/foo/bar` | `/api/admin` 本身 |
 | `GET /api/users/{id}` | `/api/users/:id` | `/api/users` |
 
-两侧各忽略一个尾部斜杠；规则中的 `{param}` 等价于路由中的 `:param`。
+两侧各忽略一个尾部斜杠；路由与规则两侧均可使用同名的 `{param}` 或 `:param`；`/*` 不匹配根路径 `/`。
 
 ### Path parameters
 
@@ -714,6 +905,7 @@ app.extend(autoApiDocs({
 | 输入 | 行为 |
 | --- | --- |
 | `meta.requestBody` 为 `RequestBodySpec` | 通过「`schema` 键的值是对象或 zod schema」识别；`required` 默认 `true`，媒体类型默认 `application/json`。 |
+| `meta.requestBody.content` | 媒体类型 → schema 或 `{ schema, example?, examples?, encoding? }`。`example` 与命名 `examples`（每条 `{ value, summary? }`）二选一。`responses[status].content` 同形。 |
 | `meta.requestBody` 为裸 schema | 包装为 `{ required: true, content: { 'application/json': { schema } } }`。 |
 | `meta.responses` 缺失 | `[{ status: 'default', description: 'OK' }]`。 |
 | `meta.responses` 含 `content` | content 映射优先于 `schema`；每个 schema 都会被解析并提升。 |
@@ -768,7 +960,7 @@ app.extend(autoApiDocs({ zodToJsonSchema: (schema) => zodToJsonSchema(schema) })
 **zod 4** 通过同一注入点支持：`zod-to-json-schema` 读不懂 zod 4 的内部结构（会输出空 schema），请改传 zod 原生的 `z.toJSONSchema`：
 
 ```typescript
-import { z.toJSONSchema } from 'zod'
+import { z } from 'zod'
 import type { ZodType } from 'zod'
 import { autoApiDocs } from '@chaeco/auto-api-docs'
 
@@ -811,7 +1003,7 @@ app.extend(autoApiDocs({
 | `'tag'` | 操作的第一个标签；未打标签归入 `Default` | 按名称字母序，`Default` 置末 |
 | `'path'` | 第一个路径段；当所有操作共享同一首段（路由 `prefix`）时改用下一段，仅含该前缀的路由归入 `Default` | 按名称字母序，`Default` 置末 |
 
-分组影响 HTML 章节与 chip、Postman 文件夹、Markdown 章节。OpenAPI 规范不受影响：它按路径组织。
+分组影响 HTML 章节与导航、Postman 文件夹、Markdown 章节。OpenAPI 规范不受影响：它按路径组织。
 
 ### Type augmentation
 
@@ -831,7 +1023,7 @@ app.extend(autoApiDocs({
 
 它在 auto-router 已有的 `[key: string]: unknown` 索引签名之上声明更窄的属性，因此不会冲突；未安装 `@chaeco/auto-router` 时该文件不生效；`index.ts` 将基础类型以 `RouteMeta` 再次导出。四个 schema 字段刻意声明为 `unknown` —— 运行时接受 JSON Schema、zod 与 spec 对象，过窄的类型会拒绝合法输入。
 
-### OpenAPI 3.0
+### OpenAPI 3.0 / 3.1
 
 `src/openapi.ts`。一个生成器，两个文件：
 
@@ -844,14 +1036,14 @@ app.extend(autoApiDocs({
 
 | 字段 | 内容 |
 | --- | --- |
-| `openapi` | `'3.0.3'` |
+| `openapi` | `'3.0.3'` 为默认，可选 `'3.1.0'`；导入保留原有的 3.0.x 或 3.1.x。 |
 | `info` | `title`、`version`，设置了 `description` 时一并写入 |
-| `servers` | `[{ url: baseUrl }]` —— 单条记录 |
+| `servers` | `servers` 显式传入时采用该列表，否则路由默认 `[{ url: baseUrl }]`。 |
 | `paths` | 每个 `openapiPath` 一个键；path item 内的方法名小写；归一化后路径冲突时第一条操作胜出 |
-| `paths.*.security` | 受保护时为 `[{ bearerAuth: [] }]`，否则为 `[]`（显式覆盖任何全局 security） |
+| `paths.*.security` | 有效鉴权要求，保留显式公开覆盖与可选分支。 |
 | `paths.*.responses` | 来自 `meta.responses`，否则 `{ default: { description: 'OK' } }` |
 | `paths.*.<method>.x-*` | 来自 meta 的 vendor extension，仅在键名不与生成字段冲突时写入 |
-| `components` | 始终存在；仅当至少一个操作受保护时加入 `securitySchemes.bearerAuth`；仅当提升过 `$ref` 时加入 `schemas`，按名称排序 |
+| `components` | 已提供组件与提升后的 schema，兼容 `requiresAuth: true` 的 bearer 默认值。 |
 
 #### JSON artifact
 
@@ -870,14 +1062,27 @@ app.extend(autoApiDocs({
 `src/html.ts`（`generateHtml`）。
 
 - 默认文件 `index.html`；`outputs.html` 可指定自定义路径，`false` 跳过。
-- 每个分组一个 `<section class="tag" data-group="...">`，每个操作一个 `<details class="op">`，分组 chip，以及 total/public/protected 的 `tabular-nums` 统计。
-- 每个 `details` 行带有 `data-search` 检索串，由方法、路径、summary、description、tags 与 operationId 组成；内联脚本据此过滤行并隐藏空章节。`All` chip 重置过滤。
-- 操作正文：描述、参数表（Name、In、Required、Description、Schema）、首个媒体类型的请求体 `<pre>` 块、响应表（Status、Description、Schema）。
-- 主题：内联脚本在首屏前读取 `localStorage['api-docs-theme']`（`'light'` 或 `'dark'`），回退到 `prefers-color-scheme`；切换按钮写回该键。打印样式隐藏头部控件。
-- 零外部资源：无 CDN、无 webfont、无图片文件；CSS 与 JS 均为内联常量，字体栈为系统 UI 字体栈。
-- 标题为 `"<title> — API Documentation"`，页脚为 `Base URL: <code>...</code> · Generated with @chaeco/auto-api-docs`。
+- 简介显示基础地址、描述以及接口总数、公开与受保护接口数。侧栏和各分组可以独立收起，点击接口链接可跳转到对应说明。窄屏下导航改用抽屉，按 `Esc` 关闭。
+- 按 `/` 聚焦搜索框，可匹配方法、路由路径、OpenAPI 路径、摘要、描述、标签或 operation ID。结果同时受分组和关键词限制；按 `Esc` 清空关键词，无结果时点 **Reset filters** 同时重置两者。
+- 可以批量展开或收起当前可见接口，也能单独查看描述、参数、请求体与响应。表格支持独立滚动与键盘操作。
+- 在 **System / Light / Dark** 中选择跟随系统、浅色或深色。内联脚本在首次绘制前应用保存的偏好（`api-docs-theme`）。跟随系统时会响应系统外观变化；禁用存储时当前页面仍可切换。动效遵循减少动态效果偏好，打印时隐藏控件。
+- 自包含页面不需要服务器、CDN、外部脚本、图片或字体。渲染器修改后，依次运行 `npm run build`、`node scripts/build-demo.mjs` 和 `node scripts/build-demo.mjs --check` 刷新并验证仓库示例。
 
-可定制点：`title`、`version`、`baseUrl`、`groupBy`。配色是生成 `<style>` 中的 CSS 自定义属性（`--accent`、`--bg`、`--border`，以及 `[data-theme="dark"]` 覆盖），因此后处理后的页面可在本包之外重新配色；本包不提供模板或 CSS 覆盖选项。
+可定制点：`title`、`version`、`description`、`baseUrl`、`groupBy`、`htmlTryIt`。配色是生成 `<style>` 中的 CSS 自定义属性（`--accent`、`--bg`、`--line`，以及 `[data-theme="dark"]` 覆盖），因此后处理后的页面可在本包之外重新配色；本包不提供模板或 CSS 覆盖选项。
+
+#### 试发请求
+
+**对外只读还是内部联调？** 用 `generateApiDocs` 或 `autoApiDocs` 时设 `htmlTryIt: false`，仍会生成 HTML，但不包含发送表单和发送代码。底层写法为 `generateHtml(apiDoc, 'tag', { tryIt: false })`。其他格式不变。仓库中的 [Library API 演示页](./website/example.html) 使用只读模式。
+
+1. 想体验真实 HTTP 往返，在仓库根目录执行 `npm ci`、`npm run build`，再运行 `node example/try-it.mjs`。打开终端打印的本地地址，页面和接口同源，无需登录。
+2. 打开 `GET /books/:id`，点 **Try it**，在 `id` 填入 `b-42`，核对目标后点 **Send GET**，应收到 HTTP 200。再试 `POST /loans`：输入 `{"bookId":"b-42"}` 应返回 201；换一个 ID 则返回 409。本地示例不保存借阅记录，按 Ctrl+C 停止。
+3. 调试自己的服务时，核对 HTTP(S) 地址（`baseUrl` 默认是 `http://localhost:3000`），填写路径与查询参数，按需添加请求头，支持时填写 JSON 或文本请求体。打开接口或填写表单都不会直接发送。响应区显示状态码、耗时、浏览器可见的响应头和响应体。取消只能让浏览器停止等待，不能撤销服务端已经执行的操作。
+
+**输入限制。** 选择不含凭据、查询串或片段的 HTTP(S) 环境地址。请求头每行一项，不能设置 `Cookie`、`Host` 等浏览器管理字段。可选命名示例，也可填写 JSON、文本、URL 编码或 multipart 表单。只使用手动选择的文件，不支持原始二进制流上传。GET/HEAD 无请求体。CONNECT、TRACE、TRACK 不提供试发。
+
+Bearer 和请求头 API Key 按需填写，只保存在当前弹窗的内存中；请用 HTTPS 或回环示例。Cookie、查询串密钥、OAuth 流程只作说明。cURL/fetch 预览会脱敏，分享前仍应复核。表单只校验常见 schema 结构，不覆盖所有 JSON Schema 关键字。
+
+页面不会自动附带凭据或 Cookie；关闭请求窗口后会清空表单。响应预览最多读取 512 KiB，请求超时为 30 秒。请求由浏览器直连目标，无代理、不跟随重定向，也不会自动登录。跨域时，服务端需按 CORS 规则允许页面来源、方法和请求头。建议用同源示例代替直接打开本地文件联调；HTTPS 页面还可能受混合内容限制。不要把密钥写进地址、Schema 或示例。页面不会把请求数据写入浏览器存储，但手动发送的内容仍会到达你选择的服务器。
 
 ### Postman Collection 2.1
 
@@ -885,12 +1090,12 @@ app.extend(autoApiDocs({
 
 - 默认文件 `postman-collection.json`；`outputs.postman` 可指定自定义路径，`false` 跳过。
 - `info.schema` 为 `https://schema.getpostman.com/json/collection/v2.1.0/collection.json`；`info.name` 取标题，`info.version` 取版本，设置了描述时写入 `info.description`。
-- 集合变量：`baseUrl`（来自 `baseUrl`）与 `token`（空字符串）。
+- 集合变量：`baseUrl`、空 `token`、操作级环境覆盖，以及请求头方案对应的空 `apiKey_*` 占位。
 - 每个分组一个文件夹；文件夹条目以操作 summary 命名，描述（以及 `(deprecated)`）作为 item 描述。
-- 请求：`url.raw` 为 `{{baseUrl}}` 加框架路径（保留 `:id`，这正是 Postman 路径变量的用法），`url.host` 为 `['{{baseUrl}}']`，`url.path` 为各路径段，路径参数成为 `url.variable` 条目，可选查询参数成为标记 `disabled: true` 的 `url.query` 条目。
-- 受保护请求带 `auth: { type: 'bearer', bearer: [{ key: 'token', value: '{{token}}' }] }`。
-- 请求体模式跟随首个声明的媒体类型：JSON → 带 schema 形状示例的 `raw`；`application/x-www-form-urlencoded` → `urlencoded` 文本字段；`multipart/form-data` → `formdata`，其中 `format: binary` 的字段为 `type: 'file'`；其它类型 → `raw` 文本。`Content-Type` 头仅在 `raw` 时追加，因为 multipart 的 boundary 由 Postman 生成。
-- 示例载荷由 schema 推导：`example`、`default`、首个 `enum` 值、首个 `oneOf`/`anyOf` 分支，对象与数组递归展开（深度上限 8），标量取 `0` / `false` / `''`，都取不到时为 `null`。
+- 路径变量归一成 `:name`。路径和查询参数预填示例值，可选查询默认禁用。操作级环境覆盖在 `url.raw` 与 `url.host` 中复用同一变量。
+- 单一 bearer 或请求头 API Key 方案可生成请求鉴权模板。多种候选、Cookie 或其他流程只作说明，需手动配置。
+- 每种请求媒体类型与内联命名示例各自生成集合项。JSON 与文本使用 `raw`，`urlencoded`、`formdata` 保留表单字段。文件项默认留空。响应示例采用数字状态码；范围与 `default` 留在说明内。
+- 显式示例优先于推导值；自动生成的占位值不保证满足全部约束。
 
 可定制点：`title`、`version`、`description`、`baseUrl`、`groupBy`。不生成 request script、test 或 pre-request 钩子；如需追加，请后处理 `docs.postmanCollection`。
 
@@ -901,6 +1106,7 @@ app.extend(autoApiDocs({
 - 默认文件 `api.md`；`outputs.markdown` 可指定自定义路径，`false` 跳过。
 - 结构：`# <title>`、描述段落、`*Total N · Public N · Protected N*`、``Base URL: `...` ``、链接到每个分组的 `## Contents`，随后每个分组一个 `## <group>`。
 - 每个操作：``#### `METHOD /path` ``，受保护时追加 ` 🔒`，弃用时追加 ` ~~(deprecated)~~`；summary 不等于推导出的 `"METHOD path"` 时输出 `> summary` 引用；描述；`**Parameters:**` 及 Name/In/Required/Description/Schema 表；请求体以代码块输出，媒体类型写在引导行；`**Responses:**` 及 Status/Description/Schema 表。
+- 包含命名示例、各媒体类型的 schema 和响应元数据；模型与 Webhook 定义列在操作分组之后。
 - 锚点为 GitHub 风格且支持 Unicode，因此中文分组名可正确链接；重复分组名追加 `-1`、`-2`；`Contents` 标题被预留，名为 `Contents` 的标签也能链接到自己的章节。
 - 表格单元把 `|` 转义为 `\|`、换行转义为 `<br>`；链接标签转义方括号。
 
@@ -938,7 +1144,12 @@ npx @chaeco/auto-api-docs init-skills --force    # 强制刷新已有副本
 
 命令会把 `SKILL.md`、`REFERENCE.md`、`EXAMPLES.md` 复制到 `<target>/.claude/skills/auto-api-docs/` 与 `<target>/.codex/skills/auto-api-docs/`。已有副本默认不覆盖，升级时加 `--force` 刷新，因此升级不会悄悄冲掉本地修改。
 
+</details>
+
 ## 错误
+
+<details>
+<summary>触发条件与处理方式</summary>
 
 下表全部为抛出型错误，列出错误类型、消息开头与修复方式。读取路由时发现的问题不算错误：它们收集在 `GeneratedDocs.warnings` 中，见 [Schema warnings](#schema-warnings)。
 
@@ -951,10 +1162,15 @@ npx @chaeco/auto-api-docs init-skills --force    # 强制刷新已有副本
 | `Error`：`auto-api-docs: failed to create output directory <绝对路径>: <原因>` | `mkdirSync` 失败（权限不足、同名文件挡路）。 | 修正 `outDir`；错误信息始终给出绝对路径。 |
 | `Error`：`auto-api-docs: failed to write <路径>: <原因>` | `writeFileSync` 失败（权限不足、只读挂载、同名目录挡路）。 | 修正目标路径；错误信息指明失败文件。 |
 | `TypeError`：`auto-api-docs: options.zodToJsonSchema returned <null/类型> for <label>; it must return a JSON Schema object.` | 注入的转换器返回 `null`、数组或原始值。 | 返回纯 schema 对象；`<label>` 指明路由与字段。 |
-| `Error`：`auto-api-docs: <label> is a zod schema, but zod-to-json-schema is not installed or could not convert it. ... Reason: <原因>` | zod schema 进入 `resolveSchema` 时既无转换器，也没有可用的动态 import。 | `npm install zod zod-to-json-schema`，或传入 `zodToJsonSchema`。 |
+| `Error`：`auto-api-docs: <label> is a zod schema, but zod-to-json-schema is not installed or could not convert it. ... Reason: <原因>` | zod schema 进入 `resolveSchema` 时既无转换器，也没有可用的动态 import。 | `npm install zod@3 zod-to-json-schema`，或传入 `zodToJsonSchema`。 |
 | `Error`：`zod-to-json-schema did not expose a zodToJsonSchema() function` | 动态 import 得到的模块没有可调用导出（会被上一条错误包裹）。 | 安装导出 `zodToJsonSchema`（或 `default`）的版本。 |
 
+</details>
+
 ## 兼容性
+
+<details>
+<summary>支持的环境与版本</summary>
 
 | 项目 | 取值 | 说明 |
 | --- | --- | --- |
@@ -965,23 +1181,38 @@ npx @chaeco/auto-api-docs init-skills --force    # 强制刷新已有副本
 | auto-router 0.3.x | 支持 | 仍读取路由级 `requiresAuth`，并优先于 `meta.requiresAuth`。 |
 | auto-router 0.4+ | 支持 | 路由插件只注册路由，不再分类也不再执行鉴权；`meta.requiresAuth` 仅用于文档，并会触发上游一行警告。 |
 | zod | 可选，zod 3 或 4 | zod 3 通过 `zod-to-json-schema`（^3.25.2）或注入的转换器；zod 4 仅通过注入的转换器。 |
-| 输出标准 | OpenAPI 3.0.3、Postman Collection v2.1.0、HTML5 单文件、GitHub 风格 Markdown | 不输出 OpenAPI 3.1 或 Swagger 2.0。 |
+| 输出标准 | OpenAPI 3.0.3 / 3.1.0、Postman Collection 2.1、HTML、Markdown | 不支持 Swagger 2.0 和自动方言转换。 |
 | 浏览器 | 任意当前浏览器 | HTML 页面只带内联 CSS/JS，不含 polyfill。 |
 | 构建工具链 | Rollup 4（ESM bundle + 打包的 `.d.ts`）、TypeScript 5.9、Jest 30、`ts-jest` | CI 在 Node 20/22/24 上运行 `npm run typecheck`、`npm run build` 与 `npm run test:coverage`。 |
 
+</details>
+
 ## 文档
+
+<details>
+<summary>相关文件与用途</summary>
 
 | 文件 | 内容 |
 | --- | --- |
 | [`README.md`](README.md) | 英文版：安装、快速开始、逐个导出的 API 参考、选项、行为、错误与兼容性。 |
 | [`README-zh.md`](README-zh.md) | 本文件：中文章节与英文版一一对应。 |
 | [`CHANGELOG.md`](CHANGELOG.md) | 发布记录：逐版本的行为变更。 |
-| [`AGENTS.md`](AGENTS.md) | 面向编码代理的仓库地图、命令、约定与注意事项。 |
+| [`AGENTS.md`](AGENTS.md) | 编码代理应遵守的修改、兼容性和验证规则。 |
 | [`llms.txt`](llms.txt) | 机器可读索引：速览事实、最小示例、每个运行时导出一行、约束清单。 |
 | [`llms-full.txt`](llms-full.txt) | 所有文档按固定顺序拼接，由 `npm run docs:llms` 生成。 |
-| [`example/README.md`](example/README.md) | 快速开始中提到的可运行演示：mock app、路由、zod schema 与生成的 `./docs`。 |
+| [`example/README.md`](example/README.md) | 用模拟路由与 Zod 生成文档，或单独启动本地接口试发真实 HTTP 请求。 |
+| [`docs/contract-checks.md`](docs/contract-checks.md) | 离线规则、变更比对、快照门禁。 |
+| [`docs/publishing.md`](docs/publishing.md) | 静态版本、回滚、TypeScript 客户端及审阅产物。 |
+| [`docs/mature-workflow.md`](docs/mature-workflow.md) | 完整的本地回环联调。 |
 | `.claude/skills/auto-api-docs/`、`.codex/skills/auto-api-docs/` | 由 `npx @chaeco/auto-api-docs init-skills` 复制的 AI 技能（`SKILL.md`、`REFERENCE.md`、`EXAMPLES.md`），见 [AI tool skills](#ai-tool-skills)。 |
+
+</details>
 
 ## 许可证
 
+<details>
+<summary>许可条款</summary>
+
 [MIT](LICENSE)
+
+</details>

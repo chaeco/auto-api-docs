@@ -1,7 +1,7 @@
 {
   "name": "@chaeco/auto-api-docs",
-  "version": "0.0.4",
-  "description": "Automatic API documentation generator for Node.js frameworks. OpenAPI 3.0 (JSON/YAML), self-contained HTML, Postman Collection 2.1, and Markdown from @chaeco/auto-router's route registry.",
+  "version": "0.1.0",
+  "description": "Generate OpenAPI 3.0/3.1, interactive HTML, Postman and Markdown from Node.js routes or an existing spec. Check contract changes and build static versions and TypeScript SDKs.",
   "type": "module",
   "sideEffects": false,
   "main": "dist/index.js",
@@ -24,7 +24,11 @@
     "README-zh.md",
     "llms.txt",
     "llms-full.txt",
-    "AGENTS.md"
+    "AGENTS.md",
+    "scripts/check-contract.mjs",
+    "docs/contract-checks.md",
+    "docs/publishing.md",
+    "docs/mature-workflow.md"
   ],
   "bin": {
     "auto-api-docs": "scripts/init-skills.js",
@@ -37,10 +41,12 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "prepack": "npm run build",
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
+    "test:package": "node scripts/check-package.mjs",
     "test:coverage": "node --experimental-vm-modules node_modules/jest/bin/jest.js --coverage",
     "docs:llms": "node scripts/build-llms.mjs",
     "docs:llms:check": "node scripts/build-llms.mjs --check",
-    "docs:readme": "node scripts/check-readme.mjs"
+    "docs:readme": "node scripts/check-readme.mjs",
+    "check:contract": "node scripts/check-contract.mjs"
   },
   "dependencies": {
     "yaml": "^2.9.1"

@@ -19,7 +19,7 @@ export function isHttpMethod(value: string): boolean {
 }
 
 /**
- * Sort rank for a method. Unknown/extension methods (TRACE, PROPFIND, …) rank
+ * Sort rank for a method. Unknown/extension methods (PROPFIND, …) rank
  * after the canonical ones so they never jump ahead of GET due to `-1`.
  */
 export function methodRank(method: string): number {

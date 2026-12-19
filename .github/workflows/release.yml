@@ -42,7 +42,30 @@ jobs:
           name: codecov-umbrella
           fail_ci_if_error: false
 
-      - name: Publish to npm
-        run: npm publish --access public
+      - name: Verify the packed artifact, release metadata and public docs
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          npm run build
+          npm run docs:readme
+          npm run docs:llms:check
+          node scripts/build-demo.mjs --check
+          mkdir -p "$RUNNER_TEMP/verified-package"
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/verified-package"
+          cd "$RUNNER_TEMP/verified-package"
+          packages=(./*.tgz)
+          test "${#packages[@]}" -eq 1
+          tar -xOzf "${packages[0]}" package/package.json > package-metadata.json
+          node "$GITHUB_WORKSPACE/scripts/check-release.mjs" "$TAG" "$(node -p "require('./package-metadata.json').name")" "$(node -p "require('./package-metadata.json').version")"
+          npm --prefix "$GITHUB_WORKSPACE" run test:package -- "$PWD/${packages[0]}"
+          sha256sum "${packages[0]}" > SHA256SUMS
+
+      - name: Publish the verified archive
+        run: |
+          cd "$RUNNER_TEMP/verified-package"
+          sha256sum -c SHA256SUMS
+          packages=(./*.tgz)
+          test "${#packages[@]}" -eq 1
+          npm publish "${packages[0]}" --access public --ignore-scripts
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

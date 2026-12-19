@@ -3,22 +3,14 @@
  * 自包含的静态 HTML 文档生成器。
  *
  * The output is a single file with zero external resources: inline `<style>`
- * and `<script>`, system font stack, dark/light theme, search, and tag filters.
+ * and `<script>`, system font stack, system/light/dark themes, endpoint navigation and an optional request console.
  */
 
 import type { ApiDoc, ApiOperation, ApiParam } from './types'
 import { groupOperations } from './group-routes'
-
-/** Method badge colors (PATCH purple, HEAD/OPTIONS slate, etc.). */
-const METHOD_COLORS: Record<string, string> = {
-  GET: '#10b981',
-  POST: '#3b82f6',
-  PUT: '#f59e0b',
-  DELETE: '#ef4444',
-  PATCH: '#8b5cf6',
-  HEAD: '#64748b',
-  OPTIONS: '#64748b',
-}
+import type { VersionManifest } from './versions'
+import { CSS, SCRIPT, THEME_INIT } from './html-view'
+import { requestAssets } from './html-request'
 
 function esc(text: string): string {
   return text
@@ -28,214 +20,180 @@ function esc(text: string): string {
     .replace(/"/g, '&quot;')
 }
 
-function schemaJson(schema: Record<string, unknown>): string {
+function schemaJson(schema: unknown): string {
   try {
-    return JSON.stringify(schema, null, 2)
+    return JSON.stringify(schema, null, 2) ?? String(schema)
   } catch {
     return String(schema)
   }
 }
 
+/** Keep wide tables keyboard-scrollable without forcing the whole page wider. */
+function table(title: string, headings: string[], rows: string): string {
+  const columns = headings.map(label => `<th scope="col">${label}</th>`).join('')
+  return `<h4>${title}</h4><div class="table-wrap" role="region" aria-label="${title}" tabindex="0">` +
+    `<table><thead><tr>${columns}</tr></thead><tbody>${rows}</tbody></table></div>`
+}
+
+/** Build offline links only. Do not fetch other versions or external examples. */
+function versionLinks(manifest: VersionManifest | undefined, current?: string): [string, string] {
+  if (!manifest) return ['', '']
+  function safe(href: string) {
+    if (!href || /[\u0000-\u0020\\?]/.test(href) || href.startsWith('//')) return false
+    try {
+      const url = new URL(href, 'https://docs.invalid/')
+      return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password
+    } catch { return false }
+  }
+  const active = current ?? manifest.defaultVersion
+  const links = manifest.versions.filter(v => safe(v.href)).map(v =>
+    `<a href="${esc(v.href)}"${v.id === active ? ' aria-current="page"' : ''}>${esc(v.label)}</a>`,
+  ).join('')
+  const results = manifest.search.filter(entry => entry.version !== active && safe(entry.href)).map(entry => {
+    const version = manifest.versions.find(v => v.id === entry.version)
+    const label = [version?.label || entry.version, entry.method, entry.path, entry.summary].filter(Boolean).join(' · ')
+    const index = [label, entry.version, entry.operationId, ...entry.tags, ...(version?.aliases ?? [])].join(' ').toLowerCase()
+    return `<a hidden data-index="${esc(index)}" href="${esc(entry.href)}">${esc(label)}</a>`
+  }).join('')
+  return [links ? `<div class="versions" role="navigation" aria-label="Versions">Versions ${links}</div>` : '',
+    results ? `<section id="versions-found" hidden><h3>Other versions</h3>${results}</section>` : '']
+}
+
+function additionalData(title: string, value: unknown): string {
+  if (!value || typeof value !== 'object' || !Object.keys(value).length) return ''
+  return `<details class="aux"><summary>${title}</summary><pre tabindex="0">${esc(schemaJson(value))}</pre></details>`
+}
+
+function definitions(doc: ApiDoc): string {
+  const rows = Object.entries(doc.schemas ?? {}).map(([name, schema]) =>
+    `<details data-index="${esc(name.toLowerCase())}">` +
+    `<summary>${esc(name)}</summary><pre data-schema="${esc(name)}" tabindex="0">${esc(schemaJson(schema))}</pre></details>`,
+  )
+  return (rows.length ? `<section id="schemas"><h3>Schemas</h3>${rows.join('')}</section>` : '') +
+    additionalData('Webhooks', doc.webhooks) + additionalData('Security schemes', doc.securitySchemes)
+}
+
+interface ExampleSource {
+  example?: unknown
+  examples?: Record<string, { value?: unknown; summary?: string; externalValue?: string }>
+}
+
+/** Keep example payloads inert. External example URLs are informational only. */
+function examples(source: ExampleSource): string {
+  const entries = Object.entries(source.examples ?? {})
+  if (source.example !== undefined) entries.unshift(['Example', { value: source.example }])
+  return entries.map(([name, example]) => {
+    if (!example || example.value === undefined) return '<p class="muted">External example not loaded: ' + esc(name) + '</p>'
+    const label = example.summary || name
+    return `<details class="aux"><summary>${esc(label)}</summary>` +
+      `<pre data-example="${esc(label)}" tabindex="0">${esc(schemaJson(example.value))}</pre></details>`
+  }).join('')
+}
+
 function paramTable(parameters: ApiParam[]): string {
   if (parameters.length === 0) return ''
-  const rows = parameters
-    .map(
-      p =>
-        `<tr><td><code>${esc(p.name)}</code></td><td>${p.in}</td><td>${p.required ? 'Yes' : 'No'}</td>` +
-        `<td>${p.description ? esc(p.description) : ''}</td><td><code>${esc(JSON.stringify(p.schema))}</code></td></tr>`,
-    )
-    .join('')
-  return `<h4>Parameters</h4><table><thead><tr><th>Name</th><th>In</th><th>Required</th><th>Description</th><th>Schema</th></tr></thead><tbody>${rows}</tbody></table>`
+  const rows = parameters.map(p => {
+    const attrs = [`data-in="${esc(p.in)}"`, p.required ? 'data-required' : '']
+    if ('explode' in p && p.explode === false) attrs.push('data-joined')
+    return `<tr ${attrs.filter(Boolean).join(' ')}><td><code>${esc(p.name)}</code></td><td>${esc(p.in)}</td>` +
+      `<td>${p.required ? 'Yes' : 'No'}</td><td>${esc(p.description ?? '')}</td>` +
+      `<td><code>${esc(schemaJson(p.schema))}</code>${examples(p)}</td></tr>`
+  }).join('')
+  return table('Parameters', ['Name', 'In', 'Required', 'Description', 'Schema'], rows)
 }
 
 function requestBodyBlock(op: ApiOperation): string {
   if (!op.requestBody) return ''
-  const mediaType = Object.keys(op.requestBody.content)[0] ?? 'application/json'
-  const schema = op.requestBody.content[mediaType]?.schema
-  const body = schema ? schemaJson(schema) : '{}'
-  const description = op.requestBody.description
-    ? `<p class="muted">${esc(op.requestBody.description)}</p>`
-    : ''
+  const description = op.requestBody.description ? `<p class="muted">${esc(op.requestBody.description)}</p>` : ''
   const required = op.requestBody.required ? '' : ' <span class="muted">(optional)</span>'
-  return `${description}<h4>Request body${required} · <code>${esc(mediaType)}</code></h4><pre>${esc(body)}</pre>`
+  const blocks = Object.entries(op.requestBody.content).map(([type, item]) =>
+    `<div data-media="${esc(type)}"><code class="media-name">${esc(type)}</code>` +
+    `<pre tabindex="0">${esc(schemaJson(item.schema ?? {}))}</pre>${examples(item)}</div>`,
+  )
+  return `<h4>Request body${required}</h4>${description}${blocks.join('')}`
 }
 
 function responsesTable(op: ApiOperation): string {
-  const rows = op.responses
-    .map(r => {
-      const mediaType = r.content ? Object.keys(r.content)[0] : undefined
-      const schema = mediaType ? r.content![mediaType].schema : undefined
-      const schemaCell = schema ? `<code>${esc(JSON.stringify(schema))}</code>` : ''
-      return `<tr><td>${esc(r.status)}</td><td>${esc(r.description)}</td><td>${schemaCell}</td></tr>`
-    })
-    .join('')
-  return `<h4>Responses</h4><table><thead><tr><th>Status</th><th>Description</th><th>Schema</th></tr></thead><tbody>${rows}</tbody></table>`
+  const single = op.responses[0]
+  if (op.responses.length === 1 && single.status === 'default' && !single.content && !single.headers && !single.links) {
+    return `<h4>Responses</h4><p><code>default</code> · ${esc(single.description)}</p>`
+  }
+  const rows = op.responses.map(r => {
+    const schemas = Object.entries(r.content ?? {}).map(([type, item]) =>
+      `<code class="media-name">${esc(type)}</code><code>${esc(schemaJson(item.schema ?? {}))}</code>${examples(item)}`,
+    ).join('')
+    return `<tr><td>${esc(r.status)}</td><td>${esc(r.description)}` +
+      additionalData('Headers', r.headers) + additionalData('Links', r.links) + `</td><td>${schemas}</td></tr>`
+  }).join('')
+  return table('Responses', ['Status', 'Description', 'Schema'], rows)
 }
 
-function renderOperation(op: ApiOperation, group: string): string {
-  const auth = op.requiresAuth ? ' 🔒' : ''
-  const deprecated = op.deprecated ? ' <span class="deprecated">deprecated</span>' : ''
-  const description = op.description ? `<p class="op-desc">${esc(op.description)}</p>` : ''
-  const method = op.method.toUpperCase()
-  const color = METHOD_COLORS[method] ?? '#64748b'
-  const search = `${method} ${op.path} ${op.summary} ${op.description ?? ''} ${op.tags.join(' ')} ${op.operationId}`
+function securityInfo(op: ApiOperation, doc: ApiDoc, tryIt: boolean): string {
+  const security = op.security ?? doc.security ?? (op.requiresAuth ? [{ bearerAuth: [] }] : [])
+  if (!security?.length) return ''
+  const alternatives = security.map(requirement => Object.entries(requirement).map(([id, scopes]) => {
+    const scheme = doc.securitySchemes?.[id] ?? (id === 'bearerAuth' ? { type: 'http', scheme: 'bearer' } : undefined)
+    const type = scheme?.type === 'http' && String(scheme.scheme).toLowerCase() === 'bearer' ? 'bearer'
+      : scheme?.type === 'apiKey' && scheme.in === 'header' && typeof scheme.name === 'string' ? 'header' : 'unsupported'
+    const key = type === 'header' ? String(scheme?.name) : 'Authorization'
+    const description = type === 'unsupported' ? String(scheme?.type ?? 'external') + ' · documentation only'
+      : type === 'header' ? key : 'Bearer'
+    const text = id + ' (' + description + ')' + (scopes.length ? ': ' + scopes.join(', ') : '')
+    return { type, key, text }
+  }))
+  const text = alternatives.map(set => set.map(s => s.text).join(' + ') || 'Anonymous').join(' or ')
+  const attrs = tryIt ? ' data-security="' + esc(JSON.stringify(alternatives)) + '"' : ''
+  return `<p class="auth-info muted"${attrs}>Authentication: ${esc(text)}</p>`
+}
 
-  return `<details class="op" data-group="${esc(group)}" data-search="${esc(search.toLowerCase())}">
-  <summary><span class="row"><span class="badge" style="background:${color}">${method}</span><code class="path">${esc(op.path)}</code><span class="op-summary">${esc(op.summary)}</span>${auth}${deprecated}</span></summary>
-  <div class="op-body">${description}${paramTable(op.parameters)}${requestBodyBlock(op)}${responsesTable(op)}</div>
+function renderOperation(op: ApiOperation, doc: ApiDoc, tryIt: boolean): string {
+  const auth = op.requiresAuth ? '<span class="lock" role="img" aria-label="Protected" title="Protected"></span>' : ''
+  const deprecated = op.deprecated ? ' <span class="deprecated">deprecated</span>' : ''
+  const method = op.method.toUpperCase()
+  // Normalization falls back to the method + path, which this row already shows.
+  const summary = op.summary === `${method} ${op.path}` ? '' : op.summary
+  const caption = summary ? `<span class="op-summary">${esc(summary)}</span>` : ''
+  const detail = op.description === summary ? '' : op.description
+  const description = detail ? `<p class="op-desc">${esc(detail)}</p>` : ''
+  const search = [method, op.path, summary, detail, ...op.tags, op.operationId, op.openapiPath].filter(Boolean).join(' ')
+
+  let attrs = ''
+  if (tryIt) {
+    if (op.openapiPath !== op.path) attrs += ` data-route="${esc(op.openapiPath)}"`
+    if (op.requestBody?.required) attrs += ' data-body-required'
+    if (op.servers?.length) attrs += ` data-servers="${esc(JSON.stringify(op.servers))}"`
+  }
+  return `<details class="op" id="op-${esc(op.operationId)}"${attrs} data-search="${esc(search.toLowerCase())}">
+  <summary><span class="row"><span class="badge" data-method="${esc(method)}">${esc(method)}</span><code class="path${summary ? '' : ' full'}">${esc(op.path)}</code>${caption}<span class="flags">${auth}${deprecated}</span></span></summary>
+  <div class="op-body">${description}${securityInfo(op, doc, tryIt)}${additionalData('Operation servers', op.servers)}${paramTable(op.parameters)}${requestBodyBlock(op)}${responsesTable(op)}${additionalData('Callbacks', op.callbacks)}</div>
 </details>`
 }
 
-const CSS = `:root{
-  color-scheme:light;
-  --bg:#ffffff;--bg-soft:#f8fafc;--bg-code:#f1f5f9;--text:#0f172a;--text-2:#475569;
-  --text-3:#64748b;--border:#e2e8f0;--accent:#10b981;--accent-2:#059669;--danger:#b91c1c;
-}
-[data-theme="dark"]{
-  color-scheme:dark;
-  --bg:#020617;--bg-soft:#0f172a;--bg-code:#0f172a;--text:#f1f5f9;--text-2:#cbd5e1;
-  --text-3:#94a3b8;--border:#334155;--accent:#10b981;--accent-2:#34d399;--danger:#ef4444;
-}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 system-ui,-apple-system,'Segoe UI',sans-serif}
-code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-pre{background:var(--bg-code);border:1px solid var(--border);border-radius:6px;padding:12px;overflow-x:auto;font-size:13px;color:var(--text-2)}
-a{color:var(--accent-2);text-decoration:none}
-header{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--border);padding:16px 24px;display:flex;align-items:center;gap:16px;z-index:10}
-header h1{font-size:18px;font-weight:600;margin:0;flex:1}
-header .version{color:var(--text-3);font-size:13px}
-#search{width:260px;padding:7px 12px;border:1px solid var(--border);border-radius:6px;background:var(--bg-soft);color:var(--text);font-size:14px}
-#search:focus{outline:none;border-color:var(--accent)}
-#theme{background:var(--bg-soft);border:1px solid var(--border);border-radius:6px;color:var(--text-2);padding:6px 10px;cursor:pointer;font-size:13px}
-main{max-width:980px;margin:0 auto;padding:24px}
-.stats{display:flex;gap:32px;padding:12px 0;border-bottom:1px solid var(--border);font-variant-numeric:tabular-nums}
-.stats .num{font-weight:600;font-size:16px}
-.stats .label{color:var(--text-3);font-size:13px}
-.chips{display:flex;flex-wrap:wrap;gap:8px;padding:12px 0}
-.chip{background:var(--bg-soft);border:1px solid var(--border);border-radius:999px;padding:4px 12px;font-size:13px;color:var(--text-2);cursor:pointer}
-.chip.active{background:var(--accent);border-color:var(--accent);color:#fff}
-section.tag{margin-top:24px;padding-top:16px;border-top:1px solid var(--border)}
-section.tag h2{font-size:16px;font-weight:600;margin:0 0 4px}
-section.tag .count{color:var(--text-3);font-size:13px}
-.path-group{margin-top:12px}
-details.op{border:1px solid var(--border);border-radius:6px;margin:6px 0;background:var(--bg-soft)}
-details.op summary{cursor:pointer;padding:8px 12px;list-style:none}
-details.op summary::-webkit-details-marker{display:none}
-details.op[open]{background:var(--bg)}
-.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.badge{color:#fff;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;padding:2px 8px;border-radius:6px;font-weight:600}
-code.path{font-weight:600;font-size:13px}
-.op-summary{color:var(--text-2);font-size:14px}
-.deprecated{color:var(--danger);font-size:12px}
-.op-body{padding:4px 12px 12px}
-.op-body h4{margin:12px 0 6px;font-size:13px;font-weight:600;color:var(--text-2)}
-.muted{color:var(--text-3);font-size:13px}
-table{width:100%;border-collapse:collapse;font-size:13px;margin:4px 0 8px}
-th,td{text-align:left;padding:6px 10px;border:1px solid var(--border)}
-th{background:var(--bg-code);font-weight:600;color:var(--text-2)}
-.empty{color:var(--text-3);padding:16px;text-align:center}
-footer{padding:24px;color:var(--text-3);font-size:12px;text-align:center;border-top:1px solid var(--border);margin-top:40px}
-@media (max-width:640px){
-  header{flex-wrap:wrap}
-  header h1{flex:1 0 100%}
-  #search{width:100%}
-  main{padding:16px}
-}
-@media print{
-  header{position:static}
-  #theme,#search,.chips{display:none}
-  details.op{break-inside:avoid}
-}`
-
-const SCRIPT = `(function(){
-  var items = [];
-  var sections = [];
-  var activeTag = null, query = '';
-
-  document.querySelectorAll('details.op').forEach(function(el){
-    items.push({ el: el, group: el.getAttribute('data-group'), text: el.getAttribute('data-search') || '' });
-  });
-  document.querySelectorAll('section.tag').forEach(function(sec){
-    sections.push({ el: sec, group: sec.getAttribute('data-group') });
-  });
-
-  var empty = document.getElementById('empty');
-
-  function apply(){
-    var q = query.trim().toLowerCase();
-    var visibleByGroup = {};
-    var visible = 0;
-
-    for (var i = 0; i < items.length; i++) {
-      var item = items[i];
-      var show = (!activeTag || item.group === activeTag) && (!q || item.text.indexOf(q) !== -1);
-      item.el.style.display = show ? '' : 'none';
-      if (show) { visible++; visibleByGroup[item.group] = true; }
-    }
-
-    for (var j = 0; j < sections.length; j++) {
-      var sec = sections[j];
-      sec.el.style.display = visibleByGroup[sec.group] ? '' : 'none';
-    }
-
-    if (empty) empty.hidden = visible !== 0;
-  }
-
-  var search = document.getElementById('search');
-  if (search) {
-    search.addEventListener('input', function(){ query = search.value; apply(); });
-  }
-
-  var chips = document.querySelectorAll('.chip');
-  chips.forEach(function(chip){
-    chip.addEventListener('click', function(){
-      chips.forEach(function(c){ c.classList.remove('active'); });
-      chip.classList.add('active');
-      activeTag = chip.getAttribute('data-tag') === '__all__' ? null : chip.getAttribute('data-tag');
-      apply();
-    });
-  });
-
-  var themeButton = document.getElementById('theme');
-  if (themeButton) {
-    themeButton.addEventListener('click', function(){
-      var root = document.documentElement;
-      var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-      root.setAttribute('data-theme', next);
-      themeButton.textContent = next === 'dark' ? 'Light theme' : 'Dark theme';
-      try { localStorage.setItem('api-docs-theme', next); } catch(e){}
-    });
-    themeButton.textContent =
-      document.documentElement.getAttribute('data-theme') === 'dark' ? 'Light theme' : 'Dark theme';
-  }
-
-  // Browsers may restore a previous search value on reload; sync once.
-  apply();
-})();`
-
-/**
- * Restore the persisted theme (or the OS preference) before first paint.
- * Kept inline and tiny so the page never flashes the wrong theme.
- */
-const THEME_INIT = `try{var t=localStorage.getItem('api-docs-theme');document.documentElement.setAttribute('data-theme',t||(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'))}catch(e){}`
-
-/** Generate the self-contained HTML document for the given ApiDoc. */
-export function generateHtml(apiDoc: ApiDoc, groupBy: 'tag' | 'path'): string {
+/** Generate self-contained HTML. Set `tryIt: false` for a read-only reference. */
+export function generateHtml(
+  apiDoc: ApiDoc,
+  groupBy: 'tag' | 'path',
+  options: { tryIt?: boolean; versions?: VersionManifest; currentVersion?: string } = {},
+): string {
+  const tryIt = options.tryIt !== false
+  const [versions, results] = versionLinks(options.versions, options.currentVersion)
+  const request = tryIt ? requestAssets(apiDoc) : { ui: '', css: '', script: '' }
+  const servers = tryIt && apiDoc.servers?.length ? ` data-servers="${esc(JSON.stringify(apiDoc.servers))}"` : ''
   const groups = groupOperations(apiDoc.operations, groupBy)
   const stats = apiDoc.stats
 
   // Chips must mirror the rendered sections. Using `stats.tags` here would add
   // chips for secondary tags that never own a section, so they filter to nothing.
-  const chips = ['<span class="chip active" data-tag="__all__">All</span>']
+  const chips = [`<button class="chip active" data-tag="__all__">All endpoints<span>${stats.total}</span></button>`]
   for (const group of groups) {
-    chips.push(`<span class="chip" data-tag="${esc(group.name)}">${esc(group.name)}</span>`)
+    chips.push(`<button class="chip" data-tag="${esc(group.name)}">${esc(group.name)}<span>${group.operations.length}</span></button>`)
   }
 
   const sections = groups
     .map(group => {
-      const body = group.operations.map(op => renderOperation(op, group.name)).join('')
-      return `<section class="tag" data-group="${esc(group.name)}"><h2>${esc(group.name)}</h2>` +
-        `<div class="count">${group.operations.length} endpoint${group.operations.length === 1 ? '' : 's'}</div>` +
+      const body = group.operations.map(op => renderOperation(op, apiDoc, tryIt)).join('')
+      return `<section class="tag" data-group="${esc(group.name)}"><h3>${esc(group.name)} ` +
+        `<span class="count">${group.operations.length} endpoint${group.operations.length === 1 ? '' : 's'}</span></h3>` +
         `<div class="path-group">${body}</div></section>`
     })
     .join('')
@@ -249,26 +207,52 @@ export function generateHtml(apiDoc: ApiDoc, groupBy: 'tag' | 'path'): string {
 <title>${esc(apiDoc.info.title)} — API Documentation</title>
 <meta name="description" content="API documentation for ${esc(apiDoc.info.title)}">
 <script>${THEME_INIT}</script>
-<style>${CSS}</style>
+<style>${CSS}${request.css}</style>
+<noscript><style>#theme,.toolbar,aside,#menu{display:none}.layout{display:block}</style></noscript>
 </head>
 <body>
-<header>
+<header><div class="bar">
+  <button id="menu" aria-label="Show navigation" aria-controls="sidebar">
+    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+      <rect x="2" y="3" width="16" height="14" rx="2"/><path d="M7 3v14"/>
+    </svg>
+  </button>
   <h1>${esc(apiDoc.info.title)} <span class="version">v${esc(apiDoc.info.version)}</span></h1>
-  <input id="search" type="search" placeholder="Search endpoints…" aria-label="Search endpoints">
-  <button id="theme" type="button">Toggle theme</button>
-</header>
-<main>
-  <div class="stats">
-    <div><div class="num">${stats.total}</div><div class="label">Endpoints</div></div>
-    <div><div class="num">${stats.public}</div><div class="label">Public</div></div>
-    <div><div class="num">${stats.protected}</div><div class="label">Protected</div></div>
+  <div id="theme" role="group" aria-label="Color theme">
+    <button data-mode="system">System</button><button data-mode="light">Light</button><button data-mode="dark">Dark</button>
   </div>
-  <div class="chips">${chips.join('')}</div>
-  <div id="empty" class="empty" hidden>No endpoints match your search.</div>
-  ${sections}
-</main>
-<footer>Base URL: <code>${esc(apiDoc.baseUrl)}</code> · Generated with @chaeco/auto-api-docs</footer>
+</div></header>
+<div class="layout">
+  <aside id="sidebar"><div class="groups"><strong>Groups</strong><div class="chips" role="group" aria-label="Filter by group">${chips.join('')}</div></div></aside>
+  <main>
+    ${versions}
+    <div class="intro">
+      <h2>Endpoint reference</h2>
+      <div class="stats"><span><b>${stats.total}</b> endpoint${stats.total === 1 ? '' : 's'}</span><span><b>${stats.public}</b> public</span><span><b>${stats.protected}</b> protected</span></div>
+    </div>
+    <p class="base"${servers}>Base URL <code>${esc(apiDoc.baseUrl)}</code></p>
+    ${additionalData('Servers', apiDoc.servers)}
+    ${apiDoc.info.description ? `<p class="description">${esc(apiDoc.info.description)}</p>` : ''}
+    <div class="toolbar">
+      <label class="search">
+        <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+        <input id="search" type="search" placeholder="Search APIs, types, versions…" aria-label="Search endpoints" aria-keyshortcuts="/">
+        <kbd aria-hidden="true">/</kbd>
+      </label>
+      <span id="results" role="status"></span>
+      <button id="expand">Expand all</button>
+    </div>
+    <div id="empty" class="empty" hidden>No endpoints match your search. <button id="reset">Reset filters</button></div>
+    ${results}
+    ${sections}
+    ${definitions(apiDoc)}
+    <footer>Generated with @chaeco/auto-api-docs</footer>
+  </main>
+</div>
+<dialog id="drawer" aria-label="Endpoint navigation"><button class="close" aria-label="Close navigation" autofocus>×</button></dialog>
+${request.ui}
 <script>${SCRIPT}</script>
+${request.script}
 </body>
 </html>
 `

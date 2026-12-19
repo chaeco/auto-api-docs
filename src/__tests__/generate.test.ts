@@ -29,6 +29,22 @@ describe('generateApiDocs', () => {
     expect(docs.markdown).toBeUndefined()
   })
 
+  it('omits the request UI and transport only from read-only HTML', async () => {
+    const interactive = await generateApiDocs(basicRoutes)
+    const readOnly = await generateApiDocs(basicRoutes, { htmlTryIt: false })
+    expect(interactive.html).toContain('id="request"')
+    expect(readOnly.html).not.toContain('id="request"')
+    expect(readOnly.html).not.toMatch(/\bfetch\s*\(/)
+    expect(readOnly.html).toContain('id="search"')
+    expect(readOnly).toEqual({ ...interactive, html: readOnly.html })
+  })
+
+  it('does not force HTML output when manual requests are enabled', async () => {
+    const docs = await generateApiDocs(basicRoutes, { htmlTryIt: true, formats: { openapi: true } })
+    expect(docs.openapi).toBeDefined()
+    expect(docs.html).toBeUndefined()
+  })
+
   it('passes groupBy to html/markdown/postman', async () => {
     const docs = await generateApiDocs(basicRoutes, { formats: { markdown: true }, groupBy: 'path' })
     // '/api' is shared by every route, so grouping starts at the next segment.

@@ -4,6 +4,50 @@
  */
 /** JSON Schema object (draft-07 subset). */
 type Schema = Record<string, unknown>;
+/** OpenAPI alternatives (OR); each requirement object lists schemes required together (AND). */
+type ApiSecurityRequirement = Record<string, string[]>;
+interface ApiServer {
+    url: string;
+    description?: string;
+    variables?: Record<string, {
+        default: string;
+        enum?: string[];
+        description?: string;
+    }>;
+}
+interface ApiExample {
+    summary?: string;
+    description?: string;
+    value?: unknown;
+    externalValue?: string;
+    $ref?: string;
+}
+interface ApiExamples {
+    example?: unknown;
+    examples?: Record<string, ApiExample>;
+}
+interface ApiMediaType extends ApiExamples {
+    schema: Schema;
+    encoding?: Record<string, unknown>;
+}
+/** A route may supply a bare schema or a media object with named examples. */
+type MediaTypeSpec = Schema | ZodSchemaLike | (ApiExamples & {
+    schema: Schema | ZodSchemaLike;
+    encoding?: Record<string, unknown>;
+});
+interface ContentRequestBodySpec {
+    required?: boolean;
+    description?: string;
+    content: Record<string, MediaTypeSpec>;
+}
+interface ContractResult {
+    apiDoc: ApiDoc;
+    warnings: string[];
+}
+/** File references are disabled unless local directories are explicitly allowed. */
+interface OpenApiFileOptions {
+    allowedRoots?: string[];
+}
 /** Loose structural shape of a zod schema, for duck-typing detection. */
 interface ZodSchemaLike {
     _def: unknown;
@@ -11,7 +55,7 @@ interface ZodSchemaLike {
     parse: unknown;
 }
 /** Request body declaration in route meta. */
-interface RequestBodySpec {
+interface RequestBodySpec extends ApiExamples {
     /** JSON Schema or zod schema describing the body. */
     schema: Schema | ZodSchemaLike;
     /** Whether the body is required (default: true). */
@@ -29,13 +73,18 @@ interface ParamSpec {
     enum?: unknown[];
     default?: unknown;
     example?: unknown;
+    examples?: Record<string, ApiExample>;
+    style?: string;
+    explode?: boolean;
 }
 /** Single response declaration in route meta. */
-interface ResponseSpec {
+interface ResponseSpec extends ApiExamples {
     description?: string;
     schema?: Schema | ZodSchemaLike;
     /** Media type → schema (overrides `schema`). */
-    content?: Record<string, Schema | ZodSchemaLike>;
+    content?: Record<string, MediaTypeSpec>;
+    headers?: Record<string, unknown>;
+    links?: Record<string, unknown>;
 }
 /**
  * Route metadata extensions consumed by the documentation generator.
@@ -53,11 +102,16 @@ interface ApiRouteMeta {
     operationId?: string;
     deprecated?: boolean;
     /** Request body: JSON Schema, zod schema, or a spec object. */
-    requestBody?: Schema | ZodSchemaLike | RequestBodySpec;
+    requestBody?: Schema | ZodSchemaLike | RequestBodySpec | ContentRequestBodySpec;
     /** Query parameters: name→spec map, or a JSON Schema / zod object schema. */
     queryParams?: Record<string, ParamSpec> | Schema | ZodSchemaLike;
     /** Path parameters: name→spec map (enriches params derived from the path). */
     pathParams?: Record<string, ParamSpec>;
+    headerParams?: Record<string, ParamSpec>;
+    cookieParams?: Record<string, ParamSpec>;
+    security?: ApiSecurityRequirement[];
+    servers?: ApiServer[];
+    callbacks?: Record<string, unknown>;
     /** Responses keyed by status code or 'default'. */
     responses?: Record<string, ResponseSpec>;
     [key: string]: unknown;
@@ -90,7 +144,10 @@ interface AppLike {
     $routes?: RouteRegistryLike;
 }
 /** Accepted input: an app-like object or a bare RouteInfo[]. */
-type ApiDocsSource = AppLike | ApiRouteInfo[];
+type ApiDocsSource = AppLike | ApiRouteInfo[] | ApiDoc | {
+    openapi: string;
+    [key: string]: unknown;
+};
 /** How to group routes in HTML, Postman, and Markdown output. */
 type GroupBy = 'tag' | 'path';
 /** Shared options for all generators. */
@@ -105,6 +162,13 @@ interface ApiDocsOptions {
      * (default: 'http://localhost:3000').
      */
     baseUrl?: string;
+    /** Route generation defaults to 3.0.3. Imported documents retain their dialect. */
+    openapiVersion?: '3.0.3' | '3.1.0';
+    servers?: ApiServer[];
+    components?: Record<string, unknown>;
+    securitySchemes?: Record<string, Schema>;
+    security?: ApiSecurityRequirement[];
+    webhooks?: Record<string, unknown>;
     /** Keep only routes whose tags intersect this list (default: all). */
     includeTags?: string[];
     excludeTags?: string[];
@@ -113,6 +177,12 @@ interface ApiDocsOptions {
     excludePaths?: string[];
     /** Grouping strategy (default: 'tag'). */
     groupBy?: GroupBy;
+    /**
+     * Include the browser's manual request controls in HTML (default: true).
+     * Set false for a read-only page without the request form or sending code.
+     * Does not enable the HTML format or affect the other artifacts.
+     */
+    htmlTryIt?: boolean;
     /** Deterministic ordering (default: true). */
     sort?: boolean;
     /**
@@ -187,10 +257,13 @@ type GeneratedDocs = GeneratedArtifacts & {
     /** Counts of the operations that actually made it into the document. */
     stats: ApiDocStats;
 };
-/** A resolved parameter (path or query). */
-interface ApiParam {
+/** A resolved operation parameter. */
+interface ApiParam extends ApiExamples {
+    style?: string;
+    explode?: boolean;
+    extra?: Record<string, unknown>;
     name: string;
-    in: 'path' | 'query';
+    in: 'path' | 'query' | 'header' | 'cookie';
     required: boolean;
     description?: string;
     schema: Schema;
@@ -200,18 +273,18 @@ interface ApiResponse {
     /** '200' | '404' | 'default' | ... */
     status: string;
     description: string;
-    content?: Record<string, {
-        schema: Schema;
-    }>;
+    content?: Record<string, ApiMediaType>;
+    headers?: Record<string, unknown>;
+    links?: Record<string, unknown>;
+    extra?: Record<string, unknown>;
 }
 /** A resolved request body. */
 interface ApiRequestBody {
     description?: string;
     required: boolean;
     /** Media type → schema, e.g. { 'application/json': { schema } }. */
-    content: Record<string, {
-        schema: Schema;
-    }>;
+    content: Record<string, ApiMediaType>;
+    extra?: Record<string, unknown>;
 }
 /** A normalized operation — the contract every generator consumes. */
 interface ApiOperation {
@@ -227,14 +300,28 @@ interface ApiOperation {
     operationId: string;
     deprecated: boolean;
     requiresAuth: boolean;
+    /** Effective security, including inherited global declarations. [] is explicitly public. */
+    security?: ApiSecurityRequirement[];
+    servers?: ApiServer[];
+    callbacks?: Record<string, unknown>;
     parameters: ApiParam[];
     requestBody?: ApiRequestBody;
     responses: ApiResponse[];
+    responseExtensions?: Record<string, unknown>;
     /** Unconsumed meta keys passed through to the OpenAPI operation object. */
     extra?: Record<string, unknown>;
 }
 /** The full normalized document model. */
 interface ApiDoc {
+    openapiVersion?: string;
+    servers?: ApiServer[];
+    components?: Record<string, unknown>;
+    securitySchemes?: Record<string, Schema>;
+    security?: ApiSecurityRequirement[];
+    webhooks?: Record<string, unknown>;
+    /** Preserved OpenAPI document fields outside the common rendering model. */
+    extra?: Record<string, unknown>;
+    pathMetadata?: Record<string, Record<string, unknown>>;
     info: {
         title: string;
         version: string;
@@ -256,13 +343,21 @@ interface ApiDoc {
  * artifacts for the requested formats.
  */
 
+/** Route adapters and OpenAPI import both terminate at one IR, before rendering. */
+declare function buildContract(input: ApiDocsSource, options?: ApiDocsOptions): Promise<ContractResult>;
 /**
  * Generate API documentation artifacts.
  *
- * @param input   An app-like object with `$routes.all`, or a bare RouteInfo[].
+ * @param input   A route registry app, bare route list, parsed OpenAPI object or ApiDoc.
  * @param options Shared generator options (title, version, baseUrl, filters, formats).
  */
 declare function generateApiDocs(input: ApiDocsSource, options?: GenerateApiDocsOptions): Promise<GeneratedDocs>;
+
+/** Import a parsed object, raw YAML or JSON. This function never reads files or contacts servers. */
+declare function importOpenApi(input: unknown): ContractResult;
+
+/** Import a trusted local spec. Only supplied allowedRoots enable sibling references. */
+declare function importOpenApiFile(file: string, options?: OpenApiFileOptions): Promise<ContractResult>;
 
 /**
  * `autoApiDocs` — plugin factory mirroring auto-router's `app.extend()` pattern.
@@ -287,6 +382,7 @@ declare function generateApiDocs(input: ApiDocsSource, options?: GenerateApiDocs
  *   - includeTags/excludeTags/includePaths/excludePaths: Route filtering / 路由过滤
  *   - groupBy: 'tag' | 'path' grouping for HTML/Postman/Markdown (default: 'tag')
  *     groupBy: HTML/Postman/Markdown 分组方式（默认：'tag'）
+ *   - htmlTryIt: Include manual request controls in HTML (default: true) / 在 HTML 中提供手动发送接口请求的控件（默认：true）
  *   - sort: Deterministic ordering (default: true) / 确定性排序（默认：true）
  *   - logging: Whether to print generation logs (default: true) / 是否输出日志（默认：true）
  *   - onLog: Custom log sink / 自定义日志输出回调
@@ -321,8 +417,8 @@ declare function normalizeRoutes(routes: ApiRouteInfo[], options: ApiDocsOptions
 declare function buildApiDoc(operations: ApiOperation[], options: ApiDocsOptions, schemas?: Record<string, Schema>): ApiDoc;
 
 /**
- * OpenAPI 3.0 spec generator — produces the spec object plus JSON and YAML strings.
- * OpenAPI 3.0 规范生成器 — 输出规范对象以及 JSON/YAML 字符串。
+ * OpenAPI 3.0 / 3.1 spec generator — produces the spec object plus JSON and YAML strings.
+ * OpenAPI 3.0 / 3.1 规范生成器 — 输出规范对象以及 JSON/YAML 字符串。
  */
 
 /**
@@ -344,16 +440,67 @@ interface OpenApiResult {
 /** Generate the full OpenAPI artifact set for the given document. */
 declare function generateOpenApi(apiDoc: ApiDoc): OpenApiResult;
 
+interface VersionSource {
+    /** Portable route stem, not a path. Example: v1.2. */
+    id: string;
+    doc: ApiDoc;
+    label?: string;
+    aliases?: readonly string[];
+}
+interface VersionOptions {
+    /** ID or alias; the first supplied source is the default when omitted. */
+    defaultVersion?: string;
+    groupBy?: GroupBy;
+    tryIt?: boolean;
+}
+interface VersionManifest {
+    defaultVersion: string;
+    versions: Array<{
+        id: string;
+        label: string;
+        href: string;
+        aliases: string[];
+    }>;
+    search: Array<{
+        version: string;
+        method: string;
+        path: string;
+        operationId: string;
+        summary: string;
+        tags: string[];
+        href: string;
+    }>;
+}
+interface VersionBundle {
+    manifest: VersionManifest;
+    /** Flat relative filenames, ready for the caller to write or serve. */
+    files: Record<string, string>;
+}
+/**
+ * Index every canonical document exactly once, retaining caller-defined order.
+ * Aliases resolve to canonical routes rather than producing duplicate hits.
+ */
+declare function buildVersionManifest(sources: readonly VersionSource[], options?: VersionOptions): VersionManifest;
+/**
+ * Render sibling HTML files. Aliases and the default index share canonical page
+ * bytes so deep links work offline, without server redirects or startup fetches.
+ */
+declare function generateVersionedDocs(sources: readonly VersionSource[], options?: VersionOptions): VersionBundle;
+
 /**
  * Self-contained static HTML documentation generator.
  * 自包含的静态 HTML 文档生成器。
  *
  * The output is a single file with zero external resources: inline `<style>`
- * and `<script>`, system font stack, dark/light theme, search, and tag filters.
+ * and `<script>`, system font stack, system/light/dark themes, endpoint navigation and an optional request console.
  */
 
-/** Generate the self-contained HTML document for the given ApiDoc. */
-declare function generateHtml(apiDoc: ApiDoc, groupBy: 'tag' | 'path'): string;
+/** Generate self-contained HTML. Set `tryIt: false` for a read-only reference. */
+declare function generateHtml(apiDoc: ApiDoc, groupBy: 'tag' | 'path', options?: {
+    tryIt?: boolean;
+    versions?: VersionManifest;
+    currentVersion?: string;
+}): string;
 
 /**
  * Postman Collection v2.1 generator.
@@ -399,16 +546,6 @@ declare function groupByPath(operations: ApiOperation[]): Group[];
 /** Group by the configured strategy. */
 declare function groupOperations(operations: ApiOperation[], groupBy: 'tag' | 'path'): Group[];
 
-/**
- * Path helpers: framework-style paths → OpenAPI-style paths, plus path-parameter
- * name extraction.
- * 路径工具：框架风格路径 → OpenAPI 风格路径，以及路径参数名提取。
- *
- * Supported parameter syntaxes / 支持的参数写法：
- * - Express/Koa: `:id`, optional `:id?`, constrained `:id(\d+)`
- * - OpenAPI/other frameworks: `{id}` (left untouched)
- * - Wildcards: `*` (mapped to `{wildcard}`)
- */
 /**
  * Convert a framework-style path to OpenAPI style, e.g.
  * `/api/users/:id` → `/api/users/{id}`, `/api/u/:id?` → `/api/u/{id}`,
@@ -529,11 +666,72 @@ declare module '@chaeco/auto-router' {
     requestBody?: unknown
     queryParams?: unknown
     pathParams?: unknown
+    headerParams?: unknown
+    cookieParams?: unknown
+    security?: unknown
+    servers?: unknown
+    callbacks?: unknown
     responses?: unknown
   }
 }
 
 type RouteMeta = RouteMeta$1
 
-export { HTTP_METHODS, autoApiDocs, buildApiDoc, buildOpenApiSpec, buildPostmanCollection, convertPath, createSchemaRegistry, extractPathParams, generateApiDocs, generateHtml, generateMarkdown, generateOpenApi, generatePostman, groupByPath, groupByTag, groupOperations, isZodSchema, liftLocalRefs, matchesFilter, normalizeRoutes, resolveSchema, toJson, toYaml };
-export type { ApiDoc, ApiDocStats, ApiDocsOptions, ApiDocsOutputOptions, ApiDocsSource, ApiOperation, ApiParam, ApiRequestBody, ApiResponse, ApiRouteInfo, ApiRouteMeta, AppLike, AutoApiDocsOptions, GenerateApiDocsOptions, GeneratedArtifacts, GeneratedDocs, GroupBy, ParamSpec, RequestBodySpec, ResponseSpec, RouteMeta, RouteRegistryLike, Schema, SchemaRegistry, ZodSchemaLike };
+interface ContractDiagnostic {
+    severity: 'error' | 'warning';
+    code: string;
+    /** RFC 6901 pointer; the empty string means the document root. */
+    pointer: string;
+    message: string;
+}
+interface ContractReport {
+    ok: boolean;
+    /** This built-in review is not a complete OpenAPI or JSON Schema validator. */
+    coverage: 'offline-subset';
+    errors: number;
+    warnings: number;
+    diagnostics: ContractDiagnostic[];
+}
+/** Stable textual snapshots, not cryptographic canonicalization. Avoid reordering arrays. */
+declare function snapshotOpenApi(input: unknown): string;
+
+interface ContractCheckOptions {
+    baseline?: unknown;
+    /** Exact canonical text produced by snapshotOpenApi, including its final newline. */
+    snapshot?: string;
+    failOnWarnings?: boolean;
+}
+/** Check the current document; any supplied baseline is checked before compatibility comparison. */
+declare function checkOpenApi(current: unknown, options?: ContractCheckOptions): ContractReport;
+/** Check a parsed 3.0 or 3.1 document using the documented offline subset. */
+declare function lintOpenApi(input: unknown): ContractReport;
+/** Compare the consumer-facing contract of two parsed OpenAPI documents. */
+declare function diffOpenApi(previous: unknown, current: unknown): ContractReport;
+
+/**
+ * Deterministic, zero-runtime-dependency TypeScript Fetch client generator.
+ * It consumes normalized operations, not handwritten source strings or URLs.
+ */
+
+/**
+ * Derive request types and status-specific response body types in memory.
+ * Reject ambiguous or unsupported shapes instead of silently losing parameters.
+ */
+declare function generateTypeScriptSdk(doc: ApiDoc): string;
+
+interface ReviewBundle {
+    report: ReturnType<typeof checkOpenApi>;
+    files: {
+        'openapi.json': string;
+        'review.json': string;
+        'review.md': string;
+    };
+}
+/**
+ * Run the same offline subset as CI and render its result, without presenting
+ * a missing baseline as compatibility approval. The caller controls publication.
+ */
+declare function buildReviewBundle(head: ApiDoc, base?: ApiDoc): ReviewBundle;
+
+export { HTTP_METHODS, autoApiDocs, buildApiDoc, buildContract, buildOpenApiSpec, buildPostmanCollection, buildReviewBundle, buildVersionManifest, checkOpenApi, convertPath, createSchemaRegistry, diffOpenApi, extractPathParams, generateApiDocs, generateHtml, generateMarkdown, generateOpenApi, generatePostman, generateTypeScriptSdk, generateVersionedDocs, groupByPath, groupByTag, groupOperations, importOpenApi, importOpenApiFile, isZodSchema, liftLocalRefs, lintOpenApi, matchesFilter, normalizeRoutes, resolveSchema, snapshotOpenApi, toJson, toYaml };
+export type { ApiDoc, ApiDocStats, ApiDocsOptions, ApiDocsOutputOptions, ApiDocsSource, ApiExample, ApiExamples, ApiMediaType, ApiOperation, ApiParam, ApiRequestBody, ApiResponse, ApiRouteInfo, ApiRouteMeta, ApiSecurityRequirement, ApiServer, AppLike, AutoApiDocsOptions, ContentRequestBodySpec, ContractCheckOptions, ContractDiagnostic, ContractReport, ContractResult, GenerateApiDocsOptions, GeneratedArtifacts, GeneratedDocs, GroupBy, MediaTypeSpec, OpenApiFileOptions, ParamSpec, RequestBodySpec, ResponseSpec, ReviewBundle, RouteMeta, RouteRegistryLike, Schema, SchemaRegistry, VersionBundle, VersionManifest, VersionOptions, VersionSource, ZodSchemaLike };

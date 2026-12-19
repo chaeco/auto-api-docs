@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.0] - 2026-12-19
+
+### Added
+
+- A shared contract builder for registry apps, route arrays, ApiDoc and OpenAPI 3.0/3.1. Import trusted text or local files with explicit roots, keep recursive schemas and describe multiple environments, authorization alternatives, named examples, callbacks and webhooks. No remote reference fetching.
+- Read-only or interactive HTML with schema fields, manual file selection, header credentials scoped to one dialog and redacted request snippets. Postman now includes request variants and saved numeric responses. Markdown records media, examples and reusable models.
+- Offline contract checks, snapshots and change reports. Generate static version bundles with aliases, a typed fetch client for the supported subset, or review artifacts with snapshot digests. No publishing or remote writes.
+- A reproducible local workflow covering all formats, real loopback HTTP, version navigation and SDK behavior.
+- Collapsible navigation, endpoint links and manual HTTP requests in standalone HTML. Use `htmlTryIt: false` for a reference without request controls or transport. The public Pages preview uses this mode; `node example/try-it.mjs` serves a working loopback demo.
+- Redesigned the standalone HTML reference with System/Light/Dark, keyboard search, group counts, and controls to expand only visible endpoints. The page still works offline.
+- Added a runnable Pages preview generated from a small library catalog.
+
+### Fixed
+
+- Preserve SDK operation names across filters and input reordering, reject duplicate explicit IDs, and flag public SDK name changes separately from HTTP breakage.
+- Reject Worker dispatch manifests as documentation input; supply method/path/metadata instead. Check output aliases before writing any files, and reject multi-media parameter content consistently during lint and import.
+- Verify demo freshness and release tag, archive identity and notes before publishing. Install that exact tarball in an independent project and exercise its typed SDK, runtime API, docs and bundled skills.
+
+- Preserve mixed parameter order without treating regex quantifiers as path parameters. Match named parameters symmetrically and exclude the root path from its own wildcard.
+- Report the actual winner of an OpenAPI path collision after sorting. Emit matching Postman URL variables and select form body modes independently of charset or boundary parameters.
+
 ## [0.0.4] - 2026-12-11
 
 A correctness and packaging release: the 0.0.3 test/CI setup was broken, several documented behaviors did not match the code, and the generated artifacts had real-world defects (invalid OpenAPI, broken Markdown tables, dead HTML payload). Everything below is covered by tests and verified with `@apidevtools/swagger-parser` and a jsdom interaction suite.

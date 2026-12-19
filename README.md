@@ -1,14 +1,19 @@
 # @chaeco/auto-api-docs
 
-Generates OpenAPI 3.0 (JSON + YAML), a self-contained HTML page, a Postman Collection 2.1 and Markdown from the registry `@chaeco/auto-router` fills at startup — one registry, no annotations, no second source of truth.
+Generate OpenAPI, interactive HTML, Postman and Markdown from routes or an existing OpenAPI 3.0/3.1 document. Check changes in CI and build a typed client or versioned reference from the same contract.
 
 [![npm version](https://badge.fury.io/js/%40chaeco%2Fauto-api-docs.svg)](https://badge.fury.io/js/%40chaeco%2Fauto-api-docs)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Node.js Version](https://img.shields.io/badge/node-%3E%3D18.0.0-brightgreen)](https://nodejs.org/)
 
+[Install](#install) · [Quick start](#quick-start) · [API](#api) · [Troubleshooting](#errors)
+
 **[English](./README.md) · [简体中文](./README-zh.md) · [CHANGELOG](./CHANGELOG.md) · [llms.txt](./llms.txt) · [AGENTS.md](./AGENTS.md)**
 
 ## Install
+
+<details open>
+<summary>Package and requirements</summary>
 
 ```bash
 npm install @chaeco/auto-api-docs
@@ -16,15 +21,34 @@ npm install @chaeco/auto-api-docs
 
 ESM-only package (Node >= 18), matching `@chaeco/auto-router`. Use `import`, not `require()`.
 
-Using zod schemas in route meta? Install the converter in your own project — this package never imports zod:
+For Zod 3 schemas, install the optional converter in your application. For Zod 4, inject the native converter instead (see [Behavior](#behavior)). Plain JSON Schema needs neither package.
 
 ```bash
-npm install zod zod-to-json-schema
+npm install zod@3 zod-to-json-schema
 ```
 
 The package also ships agent skills for Claude Code and OpenAI Codex; [Behavior](#behavior) documents the `init-skills` subcommand that copies them, and [Docs](#docs) lists the files.
 
+</details>
+
 ## Quick start
+
+<details open>
+<summary>Usage examples</summary>
+
+Start with a plain route array. Save this as `docs.mjs` and run `node docs.mjs`; it needs no web framework.
+
+```js
+import { generateApiDocs } from '@chaeco/auto-api-docs'
+
+const docs = await generateApiDocs(
+  [{ method: 'GET', path: '/users/{userId}/posts/:id' }],
+  { formats: { openapi: true } },
+)
+console.log(docs.openapi.json)
+```
+
+**Write files instead:** register routes first, then extend your app with the plugin.
 
 ```typescript
 import { autoRouter } from '@chaeco/auto-router'
@@ -47,7 +71,7 @@ docs/
 └── api.md                   # Markdown documentation
 ```
 
-Open `docs/index.html` in a browser: search, group filters and a dark/light theme toggle work with no server.
+Open `docs/index.html` in a browser. Search with `/`, filter by group and switch between System, Light and Dark without a server. The [public preview](./website/example.html) is read-only. For [live requests](#try-a-request), run `node example/try-it.mjs` from a built checkout. Use `htmlTryIt: false` when publishing a reference-only page.
 
 A pure function does the same without an app instance — it returns the artifacts as in-memory strings instead of writing files:
 
@@ -64,7 +88,39 @@ const docs = await generateApiDocs(app, { formats: { openapi: true } })
 
 For a runnable demo see [`example/`](example): a mock app registering routes through auto-router, rich meta including zod schemas, and `autoApiDocs()` writing all formats to `./docs`; the walkthrough is in [`example/README.md`](example/README.md).
 
+Already have a spec? [Import and verify it](#contract-workflow). For a complete local run, see the [catalog example](docs/mature-workflow.md). The contract checks, versioned references and generated TypeScript client require 0.1.0 or later.
+
+</details>
+
+<details open>
+<summary><strong>Architecture</strong></summary>
+
+The plugin reads `app.$routes.all`. `generateApiDocs` uses the same model without writing files; policy checks can inspect the original spec before normalization.
+
+```mermaid
+flowchart TD
+  Registry["App route registry"] --> Generate["generateApiDocs"]
+  Routes["RouteInfo array"] --> Generate
+  Generate --> Normalize["buildContract: filter and normalize"]
+  Normalize --> Model["ApiDoc model"]
+  Source["OpenAPI 3.0 / 3.1"] --> Import["importOpenApi / importOpenApiFile"]
+  Import --> Model
+  Source --> Gate["Lint / diff / snapshot"]
+  Model --> Publish["Versioned pages / SDK / review bundle"]
+  Model --> Render["Selected renderers"]
+  Render --> Spec["OpenAPI: JSON + YAML"]
+  Render --> Other["HTML / Postman / Markdown"]
+  Spec --> Artifacts["In-memory artifacts"]
+  Other --> Artifacts
+  Artifacts -->|plugin| Files["Files via writeApiDocs"]
+```
+
+</details>
+
 ## API
+
+<details>
+<summary>Options, signatures and types</summary>
 
 Two entry points cover normal use: `autoApiDocs` (plugin, writes files) and `generateApiDocs` (pure, returns strings). Every building block they use is exported from the package root, so a custom pipeline can stop after normalization or render a single format.
 
@@ -78,13 +134,20 @@ Every option below is accepted by both entry points unless the table says otherw
 | --- | --- | --- | --- | --- |
 | `title` | `string` | `'API Documentation'` | Document title; blank falls back to the default. | OpenAPI `info.title`, HTML `<h1>`/`<title>`, Postman `info.name`, Markdown `# title` |
 | `version` | `string` | `'1.0.0'` | Document version; blank falls back to the default. | OpenAPI `info.version`, HTML header badge, Postman `info.version` (not Markdown) |
-| `description` | `string` | — (omitted) | Document description; blank is omitted. | OpenAPI `info.description`, Postman `info.description`, Markdown paragraph (not HTML) |
-| `baseUrl` | `string` | `'http://localhost:3000'` | Server address; trailing slashes stripped. | OpenAPI `servers[0].url`, Postman `{{baseUrl}}` variable and `raw` URLs, HTML footer, Markdown `Base URL:` line |
+| `description` | `string` | — (omitted) | Document description; blank is omitted. | OpenAPI `info.description`, Postman `info.description`, Markdown paragraph and HTML introduction |
+| `baseUrl` | `string` | `'http://localhost:3000'` | Server address; trailing slashes stripped. | OpenAPI `servers[0].url`, Postman `{{baseUrl}}` variable and `raw` URLs, HTML introduction and request destination, Markdown `Base URL:` line |
+| `openapiVersion` | `'3.0.3' \| '3.1.0'` | `'3.0.3'` | Route output dialect; imports keep the source version. | OpenAPI |
+| `servers` | `ApiServer[]` | `[{ url: baseUrl }]` | Ordered environments. If also provided, `baseUrl` must match the expanded first URL. | OpenAPI, HTML, Postman, Markdown |
+| `components` | `Record<string, unknown>` | — | Reusable OpenAPI objects including named `schemas`. | ApiDoc |
+| `securitySchemes` | `Record<string, Schema>` | — | Scheme metadata, not secret values. Overrides component schemes of the same name. | ApiDoc |
+| `security` | `ApiSecurityRequirement[]` | — | Global documentation defaults. An operation can opt out with `[]`. | ApiDoc |
+| `webhooks` | `Record<string, unknown>` | — | 3.1 only. Descriptive metadata; nothing is invoked. | OpenAPI, Markdown |
 | `includeTags` | `string[]` | — (all routes) | Keep only routes whose tags intersect the list; an empty array filters nothing. | All four (through the operation list) |
 | `excludeTags` | `string[]` | — (none) | Drop routes whose tags intersect the list. | All four |
 | `includePaths` | `string[]` | — (all routes) | Keep only routes matching at least one pattern. | All four |
 | `excludePaths` | `string[]` | — (none) | Drop routes matching any pattern. | All four |
-| `groupBy` | `'tag' \| 'path'` | `'tag'` | Grouping strategy. | HTML sections and chips, Postman folders, Markdown sections (not OpenAPI) |
+| `groupBy` | `'tag' \| 'path'` | `'tag'` | Grouping strategy. | HTML sections and navigation, Postman folders, Markdown sections (not OpenAPI) |
+| `htmlTryIt` | `boolean` | `true` | Include manual requests. Set to `false` to omit the form and its transport. | HTML only; does not force HTML generation |
 | `sort` | `boolean` | `true` | Deterministic ordering by path, then method rank; `false` keeps registration order. | All four |
 | `zodToJsonSchema` | `(schema: unknown) => Record<string, unknown>` | — (dynamic `import('zod-to-json-schema')`) | Injection point for zod conversion; bypasses the dynamic import. | All four (through resolved schemas) |
 | `formats` | `Partial<Record<'openapi' \| 'html' \| 'postman' \| 'markdown', boolean>>` | all four (`generateApiDocs`) | Allowlist: a missing key means `false`. | Which artifacts exist at all |
@@ -152,7 +215,7 @@ console.log(typeof plugin) // function
 
 | Param | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `input` | `ApiDocsSource` | Yes | — | App-like `{ $routes: { all } }` or a bare `RouteInfo[]`. |
+| `input` | `ApiDocsSource` | Yes | — | Registry app, route list, `ApiDoc` or parsed OpenAPI object. |
 | `options` | `GenerateApiDocsOptions` | No | `{}` | Generator options plus the `formats` allowlist. |
 
 **Returns** `Promise<GeneratedDocs>` — `{ openapi?: { json, yaml }, html?: string, postman?: string, markdown?: string, openapiSpec?, postmanCollection?, warnings: string[], stats }`. Keys of disabled formats are absent, not `undefined`.
@@ -166,16 +229,111 @@ const docs = await generateApiDocs([{ method: 'get', path: '/health' }], { forma
 console.log(docs.stats.total) // 1
 ```
 
+### `buildContract(input, options?) => Promise<ContractResult>`
+
+| Param | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `input` | `ApiDocsSource` | Yes | — | Route list, registry app, API model or parsed OpenAPI object. |
+| `options` | `ApiDocsOptions` | No | `{}` | Filters and metadata. Set the dialect and components on the original document when importing. |
+
+Returns `{ apiDoc, warnings }` without producing output files. Passing an imported document does not convert its dialect.
+
+### `importOpenApi(input) => ContractResult`
+
+| Param | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `input` | `unknown` | Yes | — | Trusted JSON, YAML text or parsed object; no I/O. |
+
+Normalizes 3.0.x or 3.1.x. Inspect `warnings` for unsupported fields and unresolved schema references. Invalid containers throw with the affected location.
+
+### `importOpenApiFile(file, options?) => Promise<ContractResult>`
+
+| Param | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `file` | `string` | Yes | — | Trusted local document. |
+| `options` | `OpenApiFileOptions` | No | `{}` | Explicit `allowedRoots` for relative JSON/YAML file references. |
+
+Bundles local references into one document. At most 32 files and 16 MiB combined. Remote requests are never made.
+
+### `lintOpenApi(input) => ContractReport`
+
+| Param | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `input` | `unknown` | Yes | — | Parsed OpenAPI document, before normalization. |
+
+Offline structural and policy checks; not a complete OpenAPI validator.
+
+### `diffOpenApi(previous, current) => ContractReport`
+
+| Param | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `previous` | `unknown` | Yes | — | Parsed baseline document. |
+| `current` | `unknown` | Yes | — | Parsed candidate document. |
+
+Reports selected incompatible changes. Fix structural errors first: an invalid document prevents comparison.
+
+### `snapshotOpenApi(input) => string`
+
+| Param | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `input` | `unknown` | Yes | — | Finite acyclic JSON data. |
+
+Sorts object keys, preserves array order and appends one LF. No file is written.
+
+### `checkOpenApi(current, options?) => ContractReport`
+
+| Param | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `current` | `unknown` | Yes | — | Parsed candidate document. |
+| `options` | `ContractCheckOptions` | No | `{}` | Optional `baseline`, canonical `snapshot` text and `failOnWarnings`. |
+
+Combines lint, drift and change checks. Inspect `ok` and `diagnostics`; see [contract checks](docs/contract-checks.md).
+
+### `buildVersionManifest(sources, options?) => VersionManifest`
+
+| Param | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `sources` | `readonly VersionSource[]` | Yes | — | Ordered `{ id, doc, label?, aliases? }` inputs. |
+| `options` | `VersionOptions` | No | `{}` | `defaultVersion` may name a version ID or alias. |
+
+Returns version links and a public operation search index. Supply distinct IDs, aliases and per-version operation IDs.
+
+### `generateVersionedDocs(sources, options?) => VersionBundle`
+
+| Param | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `sources` | `readonly VersionSource[]` | Yes | — | Same sources as the version manifest. |
+| `options` | `VersionOptions` | No | `{}` | Choose `defaultVersion`, `groupBy` and `tryIt`. |
+
+Returns `manifest` and `files` (`versions.json`, canonical pages, aliases and `index.html`) without writing or deploying them.
+
+### `generateTypeScriptSdk(doc) => string`
+
+| Param | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `doc` | `ApiDoc` | Yes | — | Normalized operations and schemas. |
+
+Returns typed fetch client source. Unsupported features can reject generation. Check the [supported subset](docs/publishing.md) before compiling.
+
+### `buildReviewBundle(head, base?) => ReviewBundle`
+
+| Param | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `head` | `ApiDoc` | Yes | — | Normalized candidate. |
+| `base` | `ApiDoc` | No | — | Prior normalized contract for change review. |
+
+Returns a report, snapshot and JSON/Markdown review files with SHA-256 provenance. Does not post comments, deploy or publish.
+
 ### `normalizeRoutes(routes, options) => Promise<{ operations, warnings, schemas }>`
 
 | Param | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `routes` | `ApiRouteInfo[]` | Yes | — | Raw registry entries. |
-| `options` | `ApiDocsOptions` | Yes | — | Only `sort` and `zodToJsonSchema` are consumed here; filters are read from the same object. |
+| `options` | `ApiDocsOptions` | Yes | — | Filtering, ordering, dialect, schemas and security defaults. |
 
 **Returns** `Promise<{ operations: ApiOperation[]; warnings: string[]; schemas: Record<string, Schema> }>` — the IR plus the schemas lifted from local `$ref`s.
 
-**Throws** — schema-conversion errors only; malformed entries become warnings.
+**Throws** on schema conversion errors or unusable metadata. Recoverable issues appear in `warnings`.
 
 ```ts
 import { normalizeRoutes } from '@chaeco/auto-api-docs'
@@ -191,7 +349,7 @@ const { operations, warnings } = await normalizeRoutes([{ method: 'get', path: '
 | `options` | `ApiDocsOptions` | Yes | — | `title`, `version`, `description`, `baseUrl` are read. |
 | `schemas` | `Record<string, Schema>` | No | — | Lifted schemas for `components.schemas`. |
 
-**Returns** `ApiDoc` — `{ info, baseUrl, operations, schemas?, stats }`; blank `title`/`version` fall back to the defaults, `baseUrl` loses trailing slashes.
+**Returns** `ApiDoc` — `{ info, baseUrl, operations, schemas?, stats, servers?, security?, securitySchemes?, components?, … }`; blank `title`/`version` fall back to the defaults, `baseUrl` loses trailing slashes.
 
 **Throws** — nothing.
 
@@ -224,7 +382,7 @@ const { json, yaml } = generateOpenApi(buildApiDoc([], {}))
 | --- | --- | --- | --- | --- |
 | `apiDoc` | `ApiDoc` | Yes | — | Normalized document. |
 
-**Returns** `Record<string, unknown>` — the OpenAPI 3.0.3 spec object, without serialization.
+**Returns** `Record<string, unknown>` — the OpenAPI 3.0 / 3.1 spec object, without serialization.
 
 **Throws** — nothing.
 
@@ -267,12 +425,13 @@ import { toYaml } from '@chaeco/auto-api-docs'
 console.log(toYaml({ openapi: '3.0.3' })) // "openapi: 3.0.3\n"
 ```
 
-### `generateHtml(apiDoc, groupBy) => string`
+### `generateHtml(apiDoc, groupBy, options?) => string`
 
 | Param | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `apiDoc` | `ApiDoc` | Yes | — | Normalized document. |
 | `groupBy` | `'tag' \| 'path'` | Yes | — | Section grouping; no default at this level, `generateApiDocs` passes `options.groupBy ?? 'tag'`. |
+| `options` | `{ tryIt?: boolean; versions?: VersionManifest; currentVersion?: string }` | No | `{}` | Set `tryIt: false` for a read-only reference. |
 
 **Returns** `string` — a complete `<!DOCTYPE html>` document with inline CSS and JS.
 
@@ -406,7 +565,7 @@ console.log(convertPath('/api/users/:id/posts/*')) // /api/users/{id}/posts/{wil
 | --- | --- | --- | --- | --- |
 | `path` | `string` | Yes | — | Framework- or OpenAPI-style path. |
 
-**Returns** `string[]` — parameter names in source order, deduplicated, with `wildcard` appended for `*`.
+**Returns** `string[]` — parameter names in source order, deduplicated, using `wildcard` at the first `*` segment and ignoring quantifiers inside constraints.
 
 **Throws** — nothing.
 
@@ -524,19 +683,46 @@ console.log(HTTP_METHODS[0]) // GET
 
 `ApiDocsOptions`, `GenerateApiDocsOptions`, `AutoApiDocsOptions`, `ApiDocsOutputOptions`, `GeneratedDocs`, `GeneratedArtifacts`, `ApiDocStats`, `ApiRouteMeta`, `ApiRouteInfo`, `RouteRegistryLike`, `AppLike`, `ApiDocsSource`, `Schema`, `SchemaRegistry`, `ZodSchemaLike`, `ParamSpec`, `ResponseSpec`, `RequestBodySpec`, `ApiDoc`, `ApiOperation`, `ApiParam`, `ApiResponse`, `ApiRequestBody`, `GroupBy`, `RouteMeta`.
 
+`ApiServer`, `ApiSecurityRequirement`, `ApiExample`, `ApiExamples`, `ApiMediaType`, `MediaTypeSpec`, `ContentRequestBodySpec`, `ContractResult`, `OpenApiFileOptions`, `ContractDiagnostic`, `ContractReport`, `ContractCheckOptions`, `VersionSource`, `VersionManifest`, `VersionOptions`, `VersionBundle`, `ReviewBundle`.
+
 The IR types (`ApiDoc`, `ApiOperation`, `ApiParam`, `ApiResponse`, `ApiRequestBody`) are the contract between normalization and the generators; they are exported so a custom renderer can consume the same shape.
+
+</details>
 
 ## Behavior
 
+Generate reference docs from route descriptors (`method`, `path`, optional `meta`), not from a Worker dispatch manifest: it cannot supply a trustworthy documentation contract. Choose distinct paths for generated files, including on case-insensitive filesystems. Output conflicts are rejected before writes. The offline diff warns about a changed SDK `operationId` even when the HTTP route is stable; use `failOnWarnings` to gate SDK consumers.
+
+<details>
+<summary>How it works</summary>
+
+### Contract workflow
+
+For a parsed input, run `checkOpenApi` on the original before adaptation. For trusted local files, use the file adapter. Inspect warnings before using output.
+
+```ts
+import { importOpenApiFile, generateApiDocs, checkOpenApi } from '@chaeco/auto-api-docs'
+
+const { apiDoc, warnings } = await importOpenApiFile('./spec/api.yaml', {
+  allowedRoots: ['./spec'],
+})
+if (warnings.length) console.warn(warnings)
+const docs = await generateApiDocs(apiDoc, { htmlTryIt: false })
+const report = checkOpenApi(docs.openapiSpec)
+if (!report.ok) throw new Error(JSON.stringify(report.diagnostics))
+```
+
+Use `importOpenApi` for text or objects. File references require explicit allowed roots and stay local (JSON/YAML only, up to 32 files and 16 MiB). Container references resolve into the model; recursive schema pointers stay references. The importer is not a byte-preserving editor: it merges inherited parameters, resolves defaults and may add generated operation IDs. It does not execute callbacks or webhooks, or convert schema dialects. Check the [quality rules](docs/contract-checks.md) and [versioning, rollback and SDK limits](docs/publishing.md).
+
 ### Output formats
 
-One route registry feeds four artifacts. `openapi.json` and `openapi.yaml` carry the same spec object in two serializations; `index.html` is a self-contained page (no CDN, no webfonts, dark/light theme, search, group filters); `postman-collection.json` is a Collection 2.1 with bearer auth and folders; `api.md` is GitHub-flavored Markdown with an anchored contents list.
+The default plugin writes five files in four formats. `openapi.json` and `openapi.yaml` carry the same spec object in two serializations; `index.html` is a self-contained page (no CDN, no webfonts, system/light/dark themes, search, group filters); `postman-collection.json` is a Collection 2.1 with bearer auth and folders; `api.md` is GitHub-flavored Markdown with an anchored contents list.
 
 Ordering is deterministic (`sort: true` sorts by path, then method rank) and no run-dependent value reaches the output, so the same registry produces byte-identical files on every machine. There is no runtime dependency on `@chaeco/auto-router`: an app-like object carrying `$routes.all` and a bare `RouteInfo[]` are treated the same way (see [Input contract](#input-contract)).
 
 ### Input contract
 
-Both entry points accept an app-like object carrying `app.$routes.all` or a bare `RouteInfo[]`. Each route object is read as follows:
+The plugin requires `app.$routes.all`. The pure generator also accepts route arrays, `ApiDoc` and parsed OpenAPI input. Route fields:
 
 | Field | Type | Required | Read by | Notes |
 | --- | --- | --- | --- | --- |
@@ -587,13 +773,15 @@ export default createHandler(
 | `summary` | `string` | `meta.description`, then `"METHOD path"` | Short operation title. Used as the HTML row title and the Postman item name. |
 | `description` | `string` | — | Longer description. Omitted from the OpenAPI operation when it equals `summary`. |
 | `tags` | `string[]` | `[]` | Non-empty strings only. Drives `includeTags`/`excludeTags` and `groupBy: 'tag'`. |
-| `operationId` | `string` | derived | Explicit OpenAPI operationId; derived values are de-duplicated with a `-2`, `-3` suffix. |
+| `operationId` | `string` | derived | Explicit IDs must be unique across the full source. Derived collisions get deterministic suffixes before tag/path filtering, with a warning. |
 | `deprecated` | `boolean` | `false` | Adds `deprecated: true` to the operation, a badge in HTML/Markdown, `(deprecated)` in Postman. |
 | `requiresAuth` | `boolean` | `false` | Documentation-only protection marker: OpenAPI `security`, Postman bearer auth, lock markers. auto-router 0.4+ does not enforce it. |
-| `requestBody` | `Schema \| ZodSchemaLike \| RequestBodySpec` | — | Request body schema or spec object. |
+| `requestBody` | `Schema \| ZodSchemaLike \| RequestBodySpec \| ContentRequestBodySpec` | — | Request body schema or spec object. |
 | `queryParams` | `Record<string, ParamSpec \| ZodSchemaLike> \| Schema \| ZodSchemaLike` | — | Query parameters as a name→spec map, or one object schema describing all of them. |
 | `pathParams` | `Record<string, ParamSpec \| ZodSchemaLike>` | — | Enriches parameters derived from the path template. |
 | `responses` | `Record<string, ResponseSpec>` | `{ default: { description: 'OK' } }` | Responses keyed by status code or `default`. |
+| `headerParams`, `cookieParams` | `Record<string, ParamSpec>` | — | Additional parameter locations. A cookie is metadata, not an automatic browser credential. |
+| `security`, `servers`, `callbacks` | `ApiSecurityRequirement[]`, `ApiServer[]`, `Record<string, unknown>` | — | Per-operation policy, environments and callback metadata. |
 | `x-*` | `unknown` | — | The only other keys that reach the OpenAPI operation object (vendor extensions). |
 | any other key | `unknown` | — | Dropped, and collected into one warning. |
 
@@ -608,6 +796,8 @@ export default createHandler(
 | `enum` | `unknown[]` | — | Copied into the schema. |
 | `default` | `unknown` | — | Copied into the schema. |
 | `example` | `unknown` | — | Copied into the schema. |
+| `examples` | `Record<string, ApiExample>` | — | Named examples instead of `example`. |
+| `style`, `explode` | `string`, `boolean` | — | OpenAPI parameter serialization metadata. |
 | any other key | `unknown` | — | Merged into the parameter's schema object. |
 
 `RequestBodySpec`:
@@ -625,7 +815,8 @@ export default createHandler(
 | --- | --- | --- | --- |
 | `description` | `string` | `'OK'` | Response description. |
 | `schema` | `Schema \| ZodSchemaLike` | — | Becomes `content['application/json'].schema`. |
-| `content` | `Record<string, Schema \| ZodSchemaLike>` | — | Media type → schema map; takes precedence over `schema`. |
+| `content` | `Record<string, MediaTypeSpec>` | — | Media type → schema map; takes precedence over `schema`. |
+| `headers`, `links` | `Record<string, unknown>` | — | Response metadata by status. |
 
 A non-object response spec is stringified into `description`.
 
@@ -643,9 +834,9 @@ A non-object response spec is stringified into `description`.
 | `summary` | `meta.summary`, then `meta.description`, then `"METHOD path"`. |
 | `description` | `meta.description`, dropped when it equals `summary`. |
 | `operationId` | `meta.operationId`, or derived from the path (`GET /api/users/:userId` → `getApiUsersUserId`); a repeat gets `-2`, `-3`. |
-| `security` inputs | `requiresAuth` from the route object, then from meta, default `false`. |
-| Path conversion | `convertPath` produces `openapiPath`; collisions are reported and the first operation wins. |
-| Parameters | Path parameters from the template, then query parameters from meta. |
+| `security` inputs | Route-level `requiresAuth`, then `meta.requiresAuth`, then `meta.security`, then global `security`. A legacy true flag means bearer; `[]` and an anonymous alternative `{}` allow public access. This does not enforce auth. |
+| Path conversion | `convertPath` produces `openapiPath`; the first operation in the final order wins a collision (registration order when `sort: false`); a warning identifies both routes. |
+| Parameters | Path, query, header and cookie declarations. |
 | Bodies | `meta.requestBody` → `ApiRequestBody`. |
 | Responses | `meta.responses` → `ApiResponse[]`, or `{ default: { description: 'OK' } }`. |
 | Extensions | `x-*` keys are kept; other unconsumed keys are dropped and collected into one warning. |
@@ -682,7 +873,7 @@ app.extend(autoApiDocs({
 | `/api/admin/*` | `/api/admin/foo`, `/api/admin/foo/bar` | `/api/admin` itself |
 | `GET /api/users/{id}` | `/api/users/:id` | `/api/users` |
 
-One trailing slash is ignored on both sides, and `{param}` in a pattern is equivalent to `:param` in a route.
+One trailing slash is ignored on both sides, and either side may use `{param}` or `:param` with the same name. The root wildcard `/*` excludes `/`.
 
 ### Path parameters
 
@@ -714,6 +905,7 @@ A schema without `properties` produces the warning `Query params for … look li
 | Input | Behavior |
 | --- | --- |
 | `meta.requestBody` as `RequestBodySpec` | Recognized by a `schema` key holding an object or zod schema; `required` defaults to `true`, media type to `application/json`. |
+| `meta.requestBody.content` | Media type → schema or `{ schema, example?, examples?, encoding? }`. Choose a single `example` or named `examples` (each `{ value, summary? }`). Same shape for `responses[status].content`. |
 | `meta.requestBody` as a bare schema | Wrapped as `{ required: true, content: { 'application/json': { schema } } }`. |
 | `meta.responses` missing | `[{ status: 'default', description: 'OK' }]`. |
 | `meta.responses` with `content` | Content map wins over `schema`; each schema is resolved and lifted. |
@@ -768,7 +960,7 @@ app.extend(autoApiDocs({ zodToJsonSchema: (schema) => zodToJsonSchema(schema) })
 **zod 4** is supported through the same injection point: `zod-to-json-schema` cannot read zod 4 internals (it emits an empty schema), so pass zod's native `z.toJSONSchema`:
 
 ```typescript
-import { z.toJSONSchema } from 'zod'
+import { z } from 'zod'
 import type { ZodType } from 'zod'
 import { autoApiDocs } from '@chaeco/auto-api-docs'
 
@@ -811,7 +1003,7 @@ Normalization problems never throw; they are collected in `GeneratedDocs.warning
 | `'tag'` | First tag of the operation, or `Default` when untagged | Alphabetical, `Default` last |
 | `'path'` | First path segment; when every operation shares the same first segment (a router `prefix`), the next segment is used and a route with only that prefix lands in `Default` | Alphabetical, `Default` last |
 
-Grouping affects HTML sections and chips, Postman folders and Markdown sections. The OpenAPI spec is unaffected: it is keyed by path.
+Grouping affects HTML sections and navigation, Postman folders and Markdown sections. The OpenAPI spec is unaffected: it is keyed by path.
 
 ### Type augmentation
 
@@ -831,7 +1023,7 @@ Grouping affects HTML sections and chips, Postman folders and Markdown sections.
 
 It adds narrower properties under auto-router's existing `[key: string]: unknown` index signature, so nothing breaks; the file is inert when `@chaeco/auto-router` is not installed, and `index.ts` re-exports the base type as `RouteMeta`. The four schema fields are typed `unknown` on purpose — the runtime accepts JSON Schema, zod and spec objects, so a narrow type would reject valid input.
 
-### OpenAPI 3.0
+### OpenAPI 3.0 / 3.1
 
 `src/openapi.ts`. One generator, two files:
 
@@ -844,14 +1036,14 @@ Structure of the spec object:
 
 | Field | Content |
 | --- | --- |
-| `openapi` | `'3.0.3'` |
+| `openapi` | `'3.0.3'` by default, `'3.1.0'` by request; imported 3.0.x and 3.1.x preserve their version. |
 | `info` | `title`, `version`, plus `description` when set |
-| `servers` | `[{ url: baseUrl }]` — a single entry |
+| `servers` | `servers` when supplied, otherwise `[{ url: baseUrl }]` for routes. |
 | `paths` | One key per `openapiPath`; methods lower-cased inside the path item; on a normalized-path collision the first operation wins |
-| `paths.*.security` | `[{ bearerAuth: [] }]` when protected, `[]` otherwise (an explicit override of any global security) |
+| `paths.*.security` | Effective requirements, preserving explicit public overrides and alternatives. |
 | `paths.*.responses` | From `meta.responses`, or `{ default: { description: 'OK' } }` |
 | `paths.*.<method>.x-*` | Vendor extensions from meta, but only when the key does not collide with a generated field |
-| `components` | Always present; `securitySchemes.bearerAuth` added only when at least one operation is protected; `schemas` added only when `$ref`s were lifted, sorted by name |
+| `components` | Provided components plus lifted schemas. Legacy `requiresAuth: true` implies a bearer scheme. |
 
 #### JSON artifact
 
@@ -870,14 +1062,27 @@ Customization points are identical to the JSON artifact; the only difference is 
 `src/html.ts` (`generateHtml`).
 
 - Default file `index.html`; `outputs.html` takes a custom path, `false` skips it.
-- One `<section class="tag" data-group="…">` per group, one `<details class="op">` per operation, chips per group, `tabular-nums` stats for total/public/protected.
-- Each `details` row carries a `data-search` haystack built from method, path, summary, description, tags and operationId; the inline script filters rows and hides empty sections. An `All` chip resets the filter.
-- Operation body: description, parameters table (Name, In, Required, Description, Schema), request body as a `<pre>` block of the first declared media type, responses table (Status, Description, Schema).
-- Theme: inline script reads `localStorage['api-docs-theme']` (`'light'` or `'dark'`) before first paint, falling back to `prefers-color-scheme`; the toggle writes it back. Print styles hide the header controls.
-- Zero external resources: no CDN, no webfonts, no image files; CSS and JS are inline constants, the font stack is the system UI stack.
-- Title is `"<title> — API Documentation"`, footer is `Base URL: <code>…</code> · Generated with @chaeco/auto-api-docs`.
+- The introduction shows the base URL, description and total, public and protected endpoint counts. Collapse the sidebar or individual groups. Select an endpoint link to jump to its documentation. On small screens the navigation opens as a drawer; press `Esc` to close it.
+- Press `/` to focus search. Match a method, route or OpenAPI path, summary, description, tag or operation ID. Results reflect both the active group and your search. `Esc` clears the query; **Reset filters** clears both filters when no results match.
+- Expand or collapse all visible endpoints, or open a single endpoint for its description, parameters, request body and responses. Tables scroll independently and are keyboard accessible.
+- Choose **System**, **Light** or **Dark**. A small inline script applies the saved choice (`api-docs-theme`) before first paint. System follows OS changes live; the controls still work if storage is blocked. Motion respects the reduced-motion preference. Print styles hide controls.
+- The page needs no server, CDN, external script, image or font. To refresh the repository preview after a renderer change, run `npm run build`, `node scripts/build-demo.mjs`, then `node scripts/build-demo.mjs --check`.
 
-Customization points: `title`, `version`, `baseUrl`, `groupBy`. The colour tokens are CSS custom properties in the generated `<style>` (`--accent`, `--bg`, `--border`, and the `[data-theme="dark"]` overrides), so a post-processed page can be re-themed without editing this package; there is no template or CSS-override option.
+Customization points: `title`, `version`, `description`, `baseUrl`, `groupBy`, `htmlTryIt`. The colour tokens are CSS custom properties in the generated `<style>` (`--accent`, `--bg`, `--line`, and the `[data-theme="dark"]` overrides), so a post-processed page can be re-themed without editing this package; there is no template or CSS-override option.
+
+#### Try a request
+
+**Public preview or API console?** To distribute a read-only file, use `htmlTryIt: false` with `generateApiDocs` or `autoApiDocs`. This omits both the form and its sending code, not the HTML file. The low-level equivalent is `generateHtml(apiDoc, 'tag', { tryIt: false })`. Other formats are unchanged. The repository's [Library API preview](./website/example.html) is read-only.
+
+1. For a working local API, clone the repository, run `npm ci` and `npm run build`, then `node example/try-it.mjs`. Open the printed loopback URL. The page and handlers share an origin. No account is needed.
+2. Open `GET /books/:id`, choose **Try it**, enter `b-42` for `id`, check the destination, then select **Send GET**. Expect a real HTTP 200. For `POST /loans`, use `{"bookId":"b-42"}` for 201 or another ID for 409. The local demo never saves a loan. Stop it with Ctrl+C.
+3. On your own API, verify the HTTP(S) address (`baseUrl`, default `http://localhost:3000`), fill in path and query parameters, then add any required headers and a JSON or text body where supported. Opening an endpoint or preparing a request does not send it. The response shows status, elapsed time, browser-visible headers and body. Cancelling stops the browser waiting; it cannot undo changes the server already made.
+
+**Request limits.** Choose an HTTP(S) environment without URL credentials, query or fragment. Enter one header per line. Browser-managed headers (`Cookie`, `Host`) are unavailable. Choose a declared example or edit JSON, text, URL-encoded or multipart forms. Multipart uses selected files only; raw binary upload is not supported. GET/HEAD omit bodies. CONNECT, TRACE and TRACK have no Try it action.
+
+Bearer tokens and header API keys are optional, memory-only and scoped to the open dialog. Use HTTPS or a loopback fixture. Cookie, query key and OAuth flows remain descriptive. The cURL/fetch preview redacts values; inspect it before sharing. Client validation covers common schema shapes, not every JSON Schema keyword.
+
+The page omits automatic credentials, clears request fields when closed, and limits response previews to 512 KiB. Requests time out after 30 seconds. The browser calls your server directly. There is no proxy, redirect following or automatic sign-in. Your API must allow the page's origin, method and headers under CORS. For local checks prefer the same-origin demo over opening a file directly. HTTPS pages can also encounter mixed-content restrictions. Never embed secrets in a URL, schema or example. Request data is not saved in browser storage by this page; a request still reaches the destination you choose.
 
 ### Postman Collection 2.1
 
@@ -885,12 +1090,12 @@ Customization points: `title`, `version`, `baseUrl`, `groupBy`. The colour token
 
 - Default file `postman-collection.json`; `outputs.postman` takes a custom path, `false` skips it.
 - `info.schema` is `https://schema.getpostman.com/json/collection/v2.1.0/collection.json`; `info.name` is the title, `info.version` the version, `info.description` the description when set.
-- Collection variables: `baseUrl` (from `baseUrl`) and `token` (empty string).
+- Collection variables: `baseUrl`, empty `token`, per-operation environment overrides and empty `apiKey_*` placeholders for header schemes.
 - One folder per group; folder items are named after the operation summary, with the description (and `(deprecated)`) as item description.
-- Requests: `url.raw` is `{{baseUrl}}` plus the framework path (`:id` kept, which is how Postman path variables work), `url.host` is `['{{baseUrl}}']`, `url.path` the segments, path params become `url.variable` entries, and optional query params become `url.query` entries marked `disabled: true`.
-- Protected requests get `auth: { type: 'bearer', bearer: [{ key: 'token', value: '{{token}}' }] }`.
-- Body mode follows the first declared media type: JSON → `raw` with a schema-shaped example, `application/x-www-form-urlencoded` → `urlencoded` text fields, `multipart/form-data` → `formdata` with `type: 'file'` for `format: binary`, anything else → `raw` text. A `Content-Type` header is added for `raw` only, because Postman generates multipart boundaries itself.
-- The example payload is built from the schema: `example`, then `default`, then the first `enum` entry, then the first `oneOf`/`anyOf` branch, objects and arrays recursed (depth limit 8), `0` / `false` / `''` for scalars, `null` when nothing applies.
+- Paths use normalized `:name` variables. Parameter examples prefill path and query values; optional queries start disabled. Operation overrides use the same server variable in `url.raw` and `url.host`.
+- One bearer or header API key scheme can become a request auth template. Multiple alternatives, cookie and other flows are documented for manual configuration.
+- Each request media type and inline named example has a separate item. JSON and text use `raw`; `urlencoded` and `formdata` retain form fields. Multipart file fields start empty. Saved examples use numeric response codes; ranges and `default` stay in the description.
+- Explicit values win over schema-derived samples. A generated placeholder is not a guarantee of schema validity.
 
 Customization points: `title`, `version`, `description`, `baseUrl`, `groupBy`. No request scripts, tests or pre-request hooks are generated; post-process `docs.postmanCollection` to add them.
 
@@ -901,6 +1106,7 @@ Customization points: `title`, `version`, `description`, `baseUrl`, `groupBy`. N
 - Default file `api.md`; `outputs.markdown` takes a custom path, `false` skips it.
 - Structure: `# <title>`, the description paragraph, `*Total N · Public N · Protected N*`, ``Base URL: `…` ``, `## Contents` linking to every group, then one `## <group>` per group.
 - Per operation: ``#### `METHOD /path` `` plus ` 🔒` when protected and ` ~~(deprecated)~~` when deprecated; a `> summary` quote when the summary is not the derived `"METHOD path"`; the description; `**Parameters:**` with a Name/In/Required/Description/Schema table; the request body as a fenced block with its media type in the lead-in line; `**Responses:**` with a Status/Description/Schema table.
+- Includes named examples, per-media schema and response metadata. Schemas and declared webhooks appear after the operation groups.
 - Anchors are GitHub-style and Unicode-aware, so CJK group names link correctly; repeated group names get `-1`, `-2`; the `Contents` heading is reserved so a tag named `Contents` links to its own section.
 - Table cells escape `|` as `\|` and newlines as `<br>`; link labels escape brackets.
 
@@ -938,7 +1144,12 @@ npx @chaeco/auto-api-docs init-skills --force    # refresh an existing copy
 
 The command copies `SKILL.md`, `REFERENCE.md` and `EXAMPLES.md` into `<target>/.claude/skills/auto-api-docs/` and `<target>/.codex/skills/auto-api-docs/`. Existing copies are left untouched unless `--force` is passed, so upgrades never overwrite local edits.
 
+</details>
+
 ## Errors
+
+<details>
+<summary>Causes and remedies</summary>
 
 Everything below is thrown; the table names the error type, the leading text of the message and the fix. Problems found while reading routes are not errors: they are collected in `GeneratedDocs.warnings` and listed in [Schema warnings](#schema-warnings).
 
@@ -951,10 +1162,15 @@ Everything below is thrown; the table names the error type, the leading text of 
 | `Error`: `auto-api-docs: failed to create output directory <absolute path>: <cause>` | `mkdirSync` failed (permissions, a file in the way). | Fix `outDir`, which is always reported as an absolute path. |
 | `Error`: `auto-api-docs: failed to write <path>: <cause>` | `writeFileSync` failed (permissions, read-only mount, directory in the way). | Fix the target path; the failing file is named. |
 | `TypeError`: `auto-api-docs: options.zodToJsonSchema returned <null/type> for <label>; it must return a JSON Schema object.` | An injected converter returned `null`, an array or a primitive. | Return a plain schema object; `<label>` names the route and field. |
-| `Error`: `auto-api-docs: <label> is a zod schema, but zod-to-json-schema is not installed or could not convert it. … Reason: <cause>` | A zod schema reached `resolveSchema` with no converter and no usable dynamic import. | `npm install zod zod-to-json-schema`, or pass `zodToJsonSchema`. |
+| `Error`: `auto-api-docs: <label> is a zod schema, but zod-to-json-schema is not installed or could not convert it. … Reason: <cause>` | A zod schema reached `resolveSchema` with no converter and no usable dynamic import. | `npm install zod@3 zod-to-json-schema`, or pass `zodToJsonSchema`. |
 | `Error`: `zod-to-json-schema did not expose a zodToJsonSchema() function` | The dynamic import resolved to a module without a callable export (wrapped by the error above). | Install a version that exports `zodToJsonSchema` (or `default`). |
 
+</details>
+
 ## Compatibility
+
+<details>
+<summary>Supported environments</summary>
 
 | Item | Value | Notes |
 | --- | --- | --- |
@@ -965,23 +1181,38 @@ Everything below is thrown; the table names the error type, the leading text of 
 | auto-router 0.3.x | Supported | Route-level `requiresAuth` is still read, and wins over `meta.requiresAuth`. |
 | auto-router 0.4+ | Supported | The router only registers routes and no longer classifies or enforces auth; `meta.requiresAuth` is documentation-only and triggers a one-line upstream warning. |
 | zod | Optional, zod 3 or 4 | zod 3 through `zod-to-json-schema` (^3.25.2) or an injected converter; zod 4 only through the injected converter. |
-| Output standards | OpenAPI 3.0.3, Postman Collection v2.1.0, HTML5 single file, GitHub-flavored Markdown | No OpenAPI 3.1 or Swagger 2.0 output. |
+| Output standards | OpenAPI 3.0.3 / 3.1.0, Postman Collection 2.1, HTML, Markdown | Swagger 2.0 and automatic dialect conversion are not supported. |
 | Browsers | Any current browser | The HTML page ships inline CSS/JS only; no polyfills. |
 | Build toolchain | Rollup 4 (ESM bundle + bundled `.d.ts`), TypeScript 5.9, Jest 30, `ts-jest` | `npm run typecheck`, `npm run build` and `npm run test:coverage` run in CI on Node 20/22/24. |
 
+</details>
+
 ## Docs
+
+<details>
+<summary>Related files</summary>
 
 | File | Contents |
 | --- | --- |
 | [`README.md`](README.md) | This file: install, quick start, per-export API reference, options, behavior, errors and compatibility. |
 | [`README-zh.md`](README-zh.md) | 简体中文版本，章节与英文版一一对应。 |
 | [`CHANGELOG.md`](CHANGELOG.md) | Release notes: every behavior change per version. |
-| [`AGENTS.md`](AGENTS.md) | Repository map, commands, conventions and gotchas for coding agents. |
+| [`AGENTS.md`](AGENTS.md) | Editing, compatibility and verification rules for coding agents. |
 | [`llms.txt`](llms.txt) | Machine-readable index: quick facts, minimal example, one line per runtime export, constraints. |
 | [`llms-full.txt`](llms-full.txt) | Every documentation file concatenated in a fixed order; generated by `npm run docs:llms`. |
-| [`example/README.md`](example/README.md) | The runnable demo referenced in Quick start: mock app, routes, zod schemas, generated `./docs`. |
+| [`example/README.md`](example/README.md) | Generate files with mock routes and Zod schemas, or run the standalone loopback API for live HTTP tests. |
+| [`docs/contract-checks.md`](docs/contract-checks.md) | Offline policy, comparison and snapshot checks. |
+| [`docs/publishing.md`](docs/publishing.md) | Static versions, rollback, TypeScript client and review artifacts. |
+| [`docs/mature-workflow.md`](docs/mature-workflow.md) | Run the complete loopback example. |
 | `.claude/skills/auto-api-docs/`, `.codex/skills/auto-api-docs/` | Agent skills (`SKILL.md`, `REFERENCE.md`, `EXAMPLES.md`) scaffolded by `npx @chaeco/auto-api-docs init-skills`; see [AI tool skills](#ai-tool-skills). |
+
+</details>
 
 ## License
 
+<details>
+<summary>License terms</summary>
+
 [MIT](LICENSE)
+
+</details>

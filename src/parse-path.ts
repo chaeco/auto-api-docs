@@ -14,8 +14,9 @@ const PARAM_RE = /:(\w+)(?:\([^)]*\))?\??/g
 /** Matches already-OpenAPI-style `{name}` parameters. */
 const BRACE_PARAM_RE = /\{(\w+)\}/g
 
-function unique(names: string[]): string[] {
-  return [...new Set(names)]
+/** Use Postman/framework notation without altering wildcard filter suffixes. */
+export function toColonPath(path: string): string {
+  return path.replace(BRACE_PARAM_RE, ':$1')
 }
 
 /**
@@ -35,9 +36,9 @@ export function convertPath(path: string): string {
  * Accepts both `:param` and `{param}` spellings; duplicates are collapsed.
  */
 export function extractPathParams(path: string): string[] {
-  const params: string[] = []
-  for (const match of path.matchAll(PARAM_RE)) params.push(match[1])
-  for (const match of path.matchAll(BRACE_PARAM_RE)) params.push(match[1])
-  if (/\*/.test(path)) params.push('wildcard')
-  return unique(params)
+  // Canonicalize first so braces and stars inside constraints cannot become
+  // phantom parameters, and mixed path syntaxes retain first-appearance order.
+  const names = new Set<string>()
+  for (const match of convertPath(path).matchAll(BRACE_PARAM_RE)) names.add(match[1])
+  return [...names]
 }

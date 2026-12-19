@@ -13,6 +13,7 @@
  */
 
 import { isHttpMethod } from './http-methods'
+import { toColonPath } from './parse-path'
 
 /** Ignore one trailing slash so '/api/users' and '/api/users/' are equivalent. */
 function trimTrailingSlash(path: string): string {
@@ -38,16 +39,15 @@ export function matchesFilter(routePath: string, routeMethod: string, rawPattern
     return false
   }
 
-  // Route paths in the registry are framework-style (`:id`); accept the
-  // OpenAPI-style (`{id}`) spelling in patterns too.
-  const frameworkPattern = pathPattern.replace(/\{(\w+)\}/g, ':$1')
-  const normalizedPath = trimTrailingSlash(routePath)
-  const normalizedPattern = trimTrailingSlash(frameworkPattern)
+  // A bare route array can use OpenAPI braces on either side of the match.
+  // Do not turn the filter's trailing wildcard into a named path parameter.
+  const normalizedPath = trimTrailingSlash(toColonPath(routePath))
+  const normalizedPattern = trimTrailingSlash(toColonPath(pathPattern))
   const isWildcard = normalizedPattern.endsWith('/*')
   const basePattern = isWildcard ? normalizedPattern.slice(0, -2) : normalizedPattern
 
   if (isWildcard) {
-    return normalizedPath.startsWith(basePattern + '/')
+    return normalizedPath.length > basePattern.length + 1 && normalizedPath.startsWith(basePattern + '/')
   }
   return normalizedPath === basePattern
 }

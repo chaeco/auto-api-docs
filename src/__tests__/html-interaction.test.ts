@@ -73,15 +73,87 @@ describe('generated HTML interactions', () => {
     expect(visibleSections).toEqual(['Auth'])
   })
 
-  it('toggles and persists the theme', async () => {
+  it('switches between explicit and system themes, including restores', async () => {
     const doc = await render()
     const root = doc.documentElement
-    const initial = root.getAttribute('data-theme')
-    expect(['light', 'dark']).toContain(initial)
+    const choose = (mode: string) => doc.querySelector('#theme button[data-mode="' + mode + '"]').click()
+    expect(root.dataset.mode).toBe('system')
+    expect(['light', 'dark']).toContain(root.dataset.theme)
 
-    doc.getElementById('theme').dispatchEvent(new g.Event('click'))
-    const next = root.getAttribute('data-theme')
-    expect(next).not.toBe(initial)
-    expect(g.localStorage.getItem('api-docs-theme')).toBe(next)
+    choose('dark')
+    expect(root.dataset.theme).toBe('dark')
+    expect(g.localStorage.getItem('api-docs-theme')).toBe('dark')
+    expect((await render()).documentElement.dataset.theme).toBe('dark')
+    choose('light')
+    expect(doc.documentElement.dataset.theme).toBe('light')
+    choose('system')
+    expect(g.localStorage.getItem('api-docs-theme')).toBe('system')
+    expect(doc.querySelector('#theme [aria-pressed="true"]').dataset.mode).toBe('system')
+  })
+
+  it('expands visible endpoints only and preserves the other groups', async () => {
+    const doc = await render()
+    const expand = doc.getElementById('expand')
+    doc.querySelector('[data-tag="Users"]').click()
+    expect(doc.getElementById('results').textContent).toBe('2 endpoints')
+    expand.click()
+    expect(doc.querySelectorAll('details[open]')).toHaveLength(2)
+    expect(expand.textContent).toBe('Collapse all')
+    input(doc, 'create')
+    expect(doc.querySelector('section[data-group="Users"] .count').textContent).toBe('1 endpoint')
+    expand.click()
+    expect(doc.querySelectorAll('details[open]')).toHaveLength(1)
+    input(doc, 'no matches')
+    expect(expand.disabled).toBe(true)
+    doc.getElementById('reset').click()
+    expect(visibleOps(doc)).toHaveLength(4)
+    expect(doc.querySelector('.chip[aria-pressed="true"]').dataset.tag).toBe('__all__')
+    expect(doc.activeElement).toBe(doc.getElementById('search'))
+  })
+
+  it('supports keyboard search, escape and restored searches', async () => {
+    const doc = await render()
+    const search = doc.getElementById('search')
+    doc.dispatchEvent(new g.KeyboardEvent('keydown', { key: '/' }))
+    expect(doc.activeElement).toBe(search)
+    search.value = 'session'
+    g.dispatchEvent(new g.Event('pageshow'))
+    expect(visibleOps(doc)).toHaveLength(1)
+    search.dispatchEvent(new g.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(visibleOps(doc)).toHaveLength(4)
+  })
+
+  it('shows fallback captions only once without losing search matches', async () => {
+    const { operations } = await normalizeRoutes([
+      { method: 'GET', path: '/items' },
+      { method: 'POST', path: '/items', meta: { description: 'Create an item' } },
+    ], {})
+    const doc = g.document
+    doc.open()
+    doc.write(generateHtml(buildApiDoc(operations, {}), 'tag'))
+    doc.close()
+    expect(doc.querySelectorAll('.op-summary')).toHaveLength(1)
+    expect(doc.querySelector('.op-summary').textContent).toBe('Create an item')
+    expect(doc.querySelector('.op-desc')).toBeNull()
+    input(doc, 'get /items')
+    expect(visibleOps(doc)).toHaveLength(1)
+    input(doc, 'create an item')
+    expect(visibleOps(doc)).toHaveLength(1)
+  })
+
+  it('distinguishes an actual group named __all__ from the reset button', async () => {
+    const { operations } = await normalizeRoutes([
+      { method: 'GET', path: '/special', meta: { tags: ['__all__'] } },
+      { method: 'GET', path: '/ordinary', meta: { tags: ['constructor'] } },
+    ], {})
+    const doc = g.document
+    doc.open()
+    doc.write(generateHtml(buildApiDoc(operations, {}), 'tag'))
+    doc.close()
+    const controls = doc.querySelectorAll('button[data-tag="__all__"]')
+    controls[1].click()
+    expect(visibleOps(doc)).toHaveLength(1)
+    expect(visibleOps(doc)[0]).toContain('/special')
+    expect(doc.querySelector('section[data-group="constructor"]').style.display).toBe('none')
   })
 })

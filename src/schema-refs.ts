@@ -21,7 +21,7 @@ function resolvePointer(root: Schema, ref: string): unknown {
   let current: unknown = root
   for (const rawToken of path.split('/')) {
     const token = rawToken.replace(/~1/g, '/').replace(/~0/g, '~')
-    if (current === null || typeof current !== 'object') return undefined
+    if (current === null || typeof current !== 'object' || !Object.hasOwn(current, token)) return undefined
     current = (current as Record<string, unknown>)[token]
     if (current === undefined) return undefined
   }
@@ -67,6 +67,7 @@ export function liftLocalRefs(schema: Schema, registry: SchemaRegistry, warnings
   const componentsByName = new Map<string, string>() // JSON of target -> component name
   const queue: unknown[] = [clone]
   const visited = new Set<unknown>()
+  const literalMaps = new Set<unknown>()
 
   while (queue.length > 0) {
     const node = queue.pop()
@@ -80,7 +81,7 @@ export function liftLocalRefs(schema: Schema, registry: SchemaRegistry, warnings
     }
 
     const record = node as Record<string, unknown>
-    const ref = record.$ref
+    const ref = literalMaps.has(node) ? undefined : record.$ref
     if (typeof ref === 'string' && ref.startsWith('#/') && !ref.startsWith('#/components/')) {
       const target = resolvePointer(clone, ref)
       if (target !== undefined && target !== null && typeof target === 'object') {
@@ -97,7 +98,11 @@ export function liftLocalRefs(schema: Schema, registry: SchemaRegistry, warnings
       }
     }
 
-    for (const value of Object.values(record)) {
+    for (const [key, value] of Object.entries(record)) {
+      if (!literalMaps.has(node)) {
+        if (['example', 'examples', 'enum', 'default', 'const'].includes(key)) continue
+        if (['properties', 'patternProperties', '$defs', 'definitions'].includes(key)) literalMaps.add(value)
+      }
       if (value !== null && typeof value === 'object') queue.push(value)
     }
   }

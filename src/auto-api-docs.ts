@@ -31,6 +31,7 @@ function isOpenapiFullyDisabled(openapi: ApiDocsOutputOptions['openapi']): boole
  *   - includeTags/excludeTags/includePaths/excludePaths: Route filtering / 路由过滤
  *   - groupBy: 'tag' | 'path' grouping for HTML/Postman/Markdown (default: 'tag')
  *     groupBy: HTML/Postman/Markdown 分组方式（默认：'tag'）
+ *   - htmlTryIt: Include manual request controls in HTML (default: true) / 在 HTML 中提供手动发送接口请求的控件（默认：true）
  *   - sort: Deterministic ordering (default: true) / 确定性排序（默认：true）
  *   - logging: Whether to print generation logs (default: true) / 是否输出日志（默认：true）
  *   - onLog: Custom log sink / 自定义日志输出回调

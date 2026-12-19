@@ -37,12 +37,14 @@ describe('html', () => {
     expect(html).toContain('data-search="get /api/users list all users')
   })
 
-  it('renders method badges with distinct colors', async () => {
+  it('keeps method text explicit and theme-aware in the endpoint index', async () => {
     const doc = await docFor(edgeRoutes)
     const html = generateHtml(doc, 'tag')
-    expect(html).toContain('background:#10b981') // GET
-    expect(html).toContain('background:#64748b') // HEAD/OPTIONS
-    expect(html).toContain('>GET</span>')
+    expect(html).toContain('data-method="GET">GET</span>')
+    expect(html).toMatch(/data-method="(HEAD|OPTIONS)">\1<\/span>/)
+    expect(html).toContain('.badge[data-method=GET]{color:var(--accent)}')
+    expect(html).toContain('.badge[data-method=POST]{color:var(--post)}')
+    expect(html).not.toContain('class="badge" style=')
   })
 
   it('renders search input, theme toggle, and tag chips', async () => {

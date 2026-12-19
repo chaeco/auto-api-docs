@@ -1,6 +1,8 @@
 // Main exports
 // 主要导出
-export { generateApiDocs } from './generate'
+export { generateApiDocs, buildContract } from './generate'
+export { importOpenApi } from './import-openapi'
+export { importOpenApiFile } from './import-openapi-file'
 export { autoApiDocs } from './auto-api-docs'
 
 // Pure building blocks, for consumers that need only one format or a custom
@@ -23,6 +25,15 @@ export { HTTP_METHODS } from './http-methods'
 // 加载可选的 RouteMeta 类型增强，使类型加载即生效。
 export type { RouteMeta } from './route-meta-augmentation'
 export type {
+  ApiServer,
+  ApiSecurityRequirement,
+  ApiExample,
+  ApiExamples,
+  ApiMediaType,
+  MediaTypeSpec,
+  ContentRequestBodySpec,
+  ContractResult,
+  OpenApiFileOptions,
   // options
   ApiDocsOptions,
   GenerateApiDocsOptions,
@@ -52,3 +63,11 @@ export type {
   // filtering
   GroupBy,
 } from './types'
+
+export { lintOpenApi, diffOpenApi, snapshotOpenApi, checkOpenApi } from './quality'
+export type { ContractDiagnostic, ContractReport, ContractCheckOptions } from './quality'
+export { buildVersionManifest, generateVersionedDocs } from './versions'
+export type { VersionSource, VersionManifest, VersionOptions, VersionBundle } from './versions'
+export { generateTypeScriptSdk } from './sdk'
+export { buildReviewBundle } from './review'
+export type { ReviewBundle } from './review'

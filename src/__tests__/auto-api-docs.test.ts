@@ -38,6 +38,19 @@ describe('autoApiDocs plugin', () => {
     expect(md).toContain('List all users')
   })
 
+  it('writes a read-only HTML artifact when htmlTryIt is false', async () => {
+    const outDir = makeTempDir()
+    const { app } = createMockApp(basicRoutes)
+    await autoApiDocs({ outDir, formats: { html: true }, htmlTryIt: false, logging: false })({
+      $routes: { all: app.$routes.all },
+    })
+    const html = readFileSync(join(outDir, 'index.html'), 'utf-8')
+    expect(html).toContain('List all users')
+    expect(html).not.toContain('id="request"')
+    expect(html).not.toMatch(/\bfetch\s*\(/)
+    expect(readdirSync(outDir)).toEqual(['index.html'])
+  })
+
   it('honors outputs overrides and false to skip', async () => {
     const outDir = makeTempDir()
     const { app } = createMockApp(basicRoutes)

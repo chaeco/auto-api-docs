@@ -112,6 +112,16 @@ describe('meta handling', () => {
 })
 
 describe('route shape handling', () => {
+  it.each([true, false])('names the actual OpenAPI winner after sort=%s', async sort => {
+    const { spec, warnings } = await specFor([
+      { method: 'GET', path: '/u/{id}', meta: { summary: 'braces' } },
+      { method: 'GET', path: '/u/:id', meta: { summary: 'colon' } },
+    ], { sort })
+    expect(spec.paths['/u/{id}'].get.summary).toBe(sort ? 'colon' : 'braces')
+    const winner = sort ? '/u/:id' : '/u/{id}'
+    expect(warnings).toContainEqual(expect.stringContaining('collides with "GET ' + winner + '"'))
+  })
+
   it('warns about paths that collide after OpenAPI conversion and keeps the first', async () => {
     const { spec, warnings } = await specFor([
       { method: 'GET', path: '/api/u/:id', meta: { summary: 'by :id' } },
@@ -155,6 +165,24 @@ describe('route shape handling', () => {
 })
 
 describe('path conversion', () => {
+  it('collects mixed placeholders once in path order, not regex quantifiers', () => {
+    expect(extractPathParams('/{org}/*/:year(\\d{4})/:name([a-z]*)/:org')).toEqual([
+      'org', 'wildcard', 'year', 'name',
+    ])
+  })
+
+  it('rewrites the same parameters to usable Postman URL variables', async () => {
+    const docs = await generateApiDocs([
+      { method: 'GET', path: '/{org}/:year(\\d{4})/:id?/*' },
+    ])
+    const request = JSON.parse(docs.postman!).item[0].item[0].request
+    expect(request.url.raw).toBe('{{baseUrl}}/:org/:year/:id/:wildcard')
+    expect(request.url.path).toEqual([':org', ':year', ':id', ':wildcard'])
+    expect(request.url.variable.map(({ key }: { key: string }) => key)).toEqual([
+      'org', 'year', 'id', 'wildcard',
+    ])
+  })
+
   it('handles optional, constrained, brace and splat parameters', () => {
     expect(convertPath('/api/u/:id?')).toBe('/api/u/{id}')
     expect(convertPath('/api/u/:id(\\d+)')).toBe('/api/u/{id}')
@@ -170,6 +198,16 @@ describe('path conversion', () => {
 })
 
 describe('filters', () => {
+  it('matches braces and colons symmetrically, including method-specific subpaths', () => {
+    expect(matchesFilter('/users/{id}', 'GET', '/users/{id}')).toBe(true)
+    expect(matchesFilter('/users/{id}', 'GET', '/users/:id')).toBe(true)
+    expect(matchesFilter('/users/{id}/posts/', 'GET', 'GET /users/:id/*')).toBe(true)
+    expect(matchesFilter('/users/{id}/posts', 'POST', 'GET /users/:id/*')).toBe(false)
+    expect(matchesFilter('/users/{id}', 'GET', '/users/:other')).toBe(false)
+    expect(matchesFilter('/', 'GET', '/*')).toBe(false)
+    expect(matchesFilter('/users', 'GET', '/*')).toBe(true)
+  })
+
   it('ignores a trailing slash', () => {
     expect(matchesFilter('/api/users/', 'GET', '/api/users')).toBe(true)
     expect(matchesFilter('/api/users', 'GET', '/api/users/')).toBe(true)
@@ -432,6 +470,18 @@ describe('prototype-safe copying', () => {
 })
 
 describe('postman body modes', () => {
+  it('uses the MIME type independently of charset and boundary parameters', async () => {
+    const form = await collectionFor('Application/X-Www-Form-Urlencoded; charset=UTF-8', {
+      type: 'object', properties: { name: { type: 'string', example: 'Ada' } },
+    })
+    expect(form.body).toEqual({
+      mode: 'urlencoded', urlencoded: [{ key: 'name', value: 'Ada', type: 'text' }],
+    })
+    const upload = await collectionFor('multipart/form-data; boundary=json-parts', { type: 'object' })
+    expect(upload.body.mode).toBe('formdata')
+    expect(upload.header).toEqual([])
+  })
+
   const collectionFor = async (contentType: string, schema: Record<string, unknown>) => {
     const { operations } = await normalizeRoutes(
       [{ method: 'POST', path: '/api/x', meta: { requestBody: { schema, contentType } } }],

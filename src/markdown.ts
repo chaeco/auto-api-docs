@@ -3,7 +3,7 @@
  * Markdown 文档生成器。
  */
 
-import type { ApiDoc, ApiOperation, ApiParam } from './types'
+import type { ApiDoc, ApiExamples, ApiOperation, ApiParam } from './types'
 import { groupOperations } from './group-routes'
 
 function schemaText(schema: Record<string, unknown>): string {
@@ -43,27 +43,44 @@ function paramTable(parameters: ApiParam[]): string {
   return `\n| Name | In | Required | Description | Schema |\n| --- | --- | --- | --- | --- |\n${rows}\n`
 }
 
+function jsonBlock(value: unknown): string {
+  return '\n\n```json\n' + JSON.stringify(value, null, 2) + '\n```\n'
+}
+
+function examples(label: string, entry: ApiExamples): string {
+  if (entry.example !== undefined) return '**' + label + ' · example**' + jsonBlock(entry.example)
+  return Object.entries(entry.examples ?? {}).map(([name, item]) => {
+    const heading = '**' + label + ' · `' + code(name) + '`**'
+    return heading + (item.summary ? ': ' + item.summary : '') +
+      (item.description ? '\n\n' + item.description : '') +
+      (item.value !== undefined ? jsonBlock(item.value) : '\n\nExternal example (not fetched): ' + code(item.externalValue ?? item.$ref ?? '') + '\n')
+  }).join('\n')
+}
+
 function requestBodyBlock(op: ApiOperation): string {
   if (!op.requestBody) return ''
-  const mediaType = Object.keys(op.requestBody.content)[0] ?? 'application/json'
-  const schema = op.requestBody.content[mediaType]?.schema
-  const body = schema ? JSON.stringify(schema, null, 2) : '{}'
-  const description = op.requestBody.description ? `\n*${op.requestBody.description}*\n` : ''
+  const description = op.requestBody.description ? '\n*' + op.requestBody.description + '*\n' : ''
   const required = op.requestBody.required ? '' : ' *(optional)*'
-  return `${description}\n**Request body**${required} (\`${code(mediaType)}\`):\n\n\`\`\`json\n${body}\n\`\`\`\n`
+  return description + Object.entries(op.requestBody.content).map(([type, media]) =>
+    '\n**Request body**' + required + ' (`' + code(type) + '`):' + jsonBlock(media.schema) +
+      examples('Request ' + code(type), media)).join('\n')
 }
 
 function responsesTable(op: ApiOperation): string {
-  const rows = op.responses
-    .map(r => {
-      const content = r.content
-      const mediaType = content ? Object.keys(content)[0] : undefined
-      const schema = mediaType ? content![mediaType].schema : undefined
-      const schemaCell = schema ? `\`${cell(schemaText(schema))}\`` : ''
-      return `| ${cell(r.status)} | ${cell(r.description)} | ${schemaCell} |`
+  const outlines: string[] = []
+  const rows = op.responses.map(response => {
+    const cells = Object.entries(response.content ?? {}).map(([type, media]) => {
+      const label = code(response.status) + ' · ' + code(type)
+      const block = examples(label, media)
+      if (block) outlines.push(block)
+      return '`' + cell(code(type)) + '` · `' + cell(code(schemaText(media.schema))) + '`'
     })
-    .join('\n')
-  return `\n| Status | Description | Schema |\n| --- | --- | --- |\n${rows}\n`
+    if (response.headers) outlines.push('**' + code(response.status) + ' headers**' + jsonBlock(response.headers))
+    if (response.links) outlines.push('**' + code(response.status) + ' links**' + jsonBlock(response.links))
+    return '| ' + cell(response.status) + ' | ' + cell(response.description) + ' | ' + cells.join('<br>') + ' |'
+  })
+  return '\n| Status | Description | Schema |\n| --- | --- | --- |\n' +
+    rows.join('\n') + '\n\n' + outlines.join('\n')
 }
 
 function renderOperation(op: ApiOperation): string {
@@ -75,9 +92,17 @@ function renderOperation(op: ApiOperation): string {
   if (op.summary !== `${op.method} ${op.path}`) parts.push(`> ${op.summary}\n`)
   if (op.description) parts.push(`${op.description}\n`)
 
+  if (op.security?.length) parts.push('**Security**' + jsonBlock(op.security))
+  if (op.servers?.length) parts.push('**Operation servers**' + jsonBlock(op.servers))
+  if (op.callbacks) parts.push('**Callbacks (documentation only)**' + jsonBlock(op.callbacks))
+
   const params = paramTable(op.parameters)
   if (params) parts.push(`**Parameters:**${params}\n`)
 
+  for (const param of op.parameters) {
+    const block = examples(code(param.name), param)
+    if (block) parts.push(block)
+  }
   const body = requestBodyBlock(op)
   if (body) parts.push(body)
 
@@ -145,6 +170,14 @@ export function generateMarkdown(apiDoc: ApiDoc, groupBy: 'tag' | 'path'): strin
       lines.push(renderOperation(op))
     }
   }
+
+  if (apiDoc.servers?.length) lines.push('## Servers', jsonBlock(apiDoc.servers))
+  if (apiDoc.securitySchemes) lines.push('## Security schemes', jsonBlock(apiDoc.securitySchemes))
+  if (apiDoc.schemas) {
+    lines.push('## Schemas', '')
+    for (const [name, schema] of Object.entries(apiDoc.schemas)) lines.push('### ' + code(name), jsonBlock(schema))
+  }
+  if (apiDoc.webhooks) lines.push('## Webhooks (documentation only)', jsonBlock(apiDoc.webhooks))
 
   return lines.join('\n')
 }

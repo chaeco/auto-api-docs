@@ -9,6 +9,8 @@
 
 import type {
   ApiDoc,
+  ApiMediaType,
+  ApiSecurityRequirement,
   ApiOperation,
   ApiParam,
   ApiRequestBody,
@@ -21,6 +23,7 @@ import type {
   Schema,
   ZodSchemaLike,
 } from './types'
+import { examplesAt, needsAuth, objectAt, securityAt, serversAt, serverUrl } from './contract-values'
 import { convertPath, extractPathParams } from './parse-path'
 import { isZodSchema, resolveSchema } from './resolve-schema'
 import { matchesFilter } from './matches-filter'
@@ -44,6 +47,11 @@ const CONSUMED_META_KEYS = new Set([
   'queryParams',
   'pathParams',
   'responses',
+  'headerParams',
+  'cookieParams',
+  'security',
+  'servers',
+  'callbacks',
 ])
 
 /** Keys of ParamSpec consumed when building a parameter from a spec object. */
@@ -55,6 +63,9 @@ const CONSUMED_PARAM_KEYS = new Set([
   'enum',
   'default',
   'example',
+  'examples',
+  'style',
+  'explode',
 ])
 
 /**
@@ -189,6 +200,34 @@ function compareStatus(a: string, b: string): number {
   return compareStrings(a, b)
 }
 
+function applyParamSpec(param: ApiParam, spec?: ParamSpec): void {
+  if (!spec) return
+  if (spec.description) param.description = spec.description
+  if (spec.style !== undefined) param.style = spec.style
+  if (spec.explode !== undefined) param.explode = spec.explode
+  if (spec.examples || spec.schema) Object.assign(param, examplesAt(spec, param.name))
+}
+
+async function resolveContent(
+  source: Record<string, unknown>, label: string, resolve: ResolveSchema,
+): Promise<Record<string, ApiMediaType>> {
+  const entries: [string, ApiMediaType][] = []
+  for (const [media, raw] of Object.entries(source)) {
+    const item = objectAt(raw, label + ' ' + media)
+    const wrapped = !isZodSchema(item) && isPlainObject(item.schema)
+    const schema = await resolve((wrapped ? item.schema : item) as Schema, label + ' ' + media)
+    if (schema) {
+      const result: ApiMediaType = { schema }
+      if (wrapped) {
+        Object.assign(result, examplesAt(item, label))
+        if (isPlainObject(item.encoding)) result.encoding = item.encoding
+      }
+      entries.push([media, result])
+    }
+  }
+  return Object.fromEntries(entries)
+}
+
 /** Build path parameters from the path template, enriched by `meta.pathParams`. */
 async function buildPathParameters(
   method: string,
@@ -220,7 +259,7 @@ async function buildPathParameters(
     if (extra) Object.assign(schema, extra)
 
     const param: ApiParam = { name, in: 'path', required: true, schema }
-    if (spec?.description) param.description = spec.description
+    applyParamSpec(param, spec)
     parameters.push(param)
   }
   return parameters
@@ -283,7 +322,7 @@ async function buildQueryParameters(
       required: spec.required ?? false,
       schema,
     }
-    if (spec.description) param.description = spec.description
+    applyParamSpec(param, spec)
     const extra = paramExtra(spec)
     if (extra) Object.assign(schema, extra)
     parameters.push(param)
@@ -299,6 +338,11 @@ async function buildRequestBody(
   resolve: ResolveSchema,
 ): Promise<ApiRequestBody | undefined> {
   const rb = meta.requestBody
+  if (isPlainObject(rb) && isPlainObject(rb.content) && !isZodSchema(rb)) {
+    const content = await resolveContent(rb.content, method + ' ' + path + ' requestBody', resolve)
+    if (!Object.keys(content).length) throw new TypeError('auto-api-docs: empty request content on ' + path)
+    return { required: rb.required !== false, description: readString(rb, 'description'), content }
+  }
   if (rb === undefined) return undefined
 
   // RequestBodySpec form: { schema, required?, description?, contentType? } —
@@ -315,7 +359,7 @@ async function buildRequestBody(
     if (!schema) return undefined
     const body: ApiRequestBody = {
       required: spec.required ?? true,
-      content: { [spec.contentType ?? 'application/json']: { schema } },
+      content: { [spec.contentType ?? 'application/json']: { schema, ...examplesAt(spec, path) } },
     }
     if (spec.description) body.description = spec.description
     return body
@@ -350,16 +394,14 @@ async function buildResponses(
     const response: ApiResponse = { status, description: spec.description ?? 'OK' }
 
     if (spec.content && isPlainObject(spec.content)) {
-      const content: Record<string, { schema: Schema }> = {}
-      for (const [media, schemaValue] of Object.entries(spec.content)) {
-        const schema = await resolve(schemaValue, `${method} ${path} response ${status}`)
-        if (schema) content[media] = { schema }
-      }
+      const content = await resolveContent(spec.content, method + ' ' + path + ' response ' + status, resolve)
       if (Object.keys(content).length > 0) response.content = content
     } else if (spec.schema !== undefined) {
       const schema = await resolve(spec.schema, `${method} ${path} response ${status}`)
-      if (schema) response.content = { 'application/json': { schema } }
+      if (schema) response.content = { 'application/json': { schema, ...examplesAt(spec, path) } }
     }
+    if (spec.headers) response.headers = objectAt(spec.headers, path + '/headers')
+    if (spec.links) response.links = objectAt(spec.links, path + '/links')
     responses.push(response)
   }
 
@@ -391,7 +433,7 @@ async function normalizeRoute(
   route: ApiRouteInfo,
   options: ApiDocsOptions,
   context: NormalizeContext,
-  usedOperationIds: Set<string>,
+  operationId: string,
 ): Promise<ApiOperation | undefined> {
   const method = route.method.trim().toUpperCase()
   const rawPath = route.path.trim()
@@ -404,23 +446,27 @@ async function normalizeRoute(
   const summary = readString(meta, 'summary') ?? readString(meta, 'description') ?? `${method} ${path}`
   const description = readString(meta, 'description')
   const deprecated = toBoolean(meta.deprecated) ?? false
-  // auto-router resolves auth onto the route; bare RouteInfo[] consumers may
-  // only declare it in meta. Accept both, route-level wins.
-  const requiresAuth = toBoolean(route.requiresAuth) ?? toBoolean(meta.requiresAuth) ?? false
-  const openapiPath = convertPath(path)
-
-  let operationId = deriveOperationId(method, path, readString(meta, 'operationId'))
-  if (usedOperationIds.has(operationId)) {
-    let suffix = 2
-    while (usedOperationIds.has(`${operationId}-${suffix}`)) suffix++
-    operationId = `${operationId}-${suffix}`
+  // Older registries set a route-level flag. It takes precedence over the
+  // documentation-only metadata used with current routers.
+  const flag = toBoolean(route.requiresAuth) ?? toBoolean(meta.requiresAuth)
+  let security: ApiSecurityRequirement[] | undefined
+  if (flag !== undefined) {
+    security = flag ? [{ bearerAuth: [] }] : []
+  } else if (meta.security !== undefined || options.security !== undefined) {
+    security = securityAt(meta.security ?? options.security, method + ' ' + path + '/security')
   }
-  usedOperationIds.add(operationId)
+  const requiresAuth = security ? needsAuth(security) : false
+  const openapiPath = convertPath(path)
 
   const schemaOptions = { zodToJsonSchema: context.options.zodToJsonSchema }
   const resolve: ResolveSchema = async (value, label) => {
     const resolved = await resolveSchema(value, schemaOptions, label)
-    return resolved ? liftLocalRefs(resolved, context.schemas, context.warnings) : undefined
+    if (!resolved) return undefined
+    const modern = options.openapiVersion === '3.1.0'
+    if (modern && resolved.$id) return structuredClone(resolved)
+    const schema = liftLocalRefs(resolved, context.schemas, context.warnings)
+    if (modern && resolved.$schema !== undefined) schema.$schema = resolved.$schema
+    return schema
   }
 
   const parameters = [
@@ -428,7 +474,22 @@ async function normalizeRoute(
     ...(await buildQueryParameters(method, path, meta, resolve, context)),
   ]
 
+  for (const location of ['header', 'cookie'] as const) {
+    const map = meta[location + 'Params']
+    if (!map) continue
+    for (const [name, raw] of Object.entries(objectAt(map, path + '/' + location))) {
+      const spec: ParamSpec = isZodSchema(raw) ? { schema: raw } : objectAt(raw, name)
+      const schema = spec.schema ? await resolve(spec.schema, path + ' ' + name) : schemaFromParamSpec(spec)
+      const param: ApiParam = { name, in: location, required: spec.required ?? false, schema: schema ?? {} }
+      applyParamSpec(param, spec)
+      parameters.push(param)
+    }
+  }
+
   return {
+    ...(security && { security }),
+    ...(meta.callbacks !== undefined && { callbacks: objectAt(meta.callbacks, path + '/callbacks') }),
+    ...(meta.servers !== undefined && { servers: serversAt(meta.servers, path + '/servers') }),
     method,
     path,
     openapiPath,
@@ -481,15 +542,23 @@ export async function normalizeRoutes(
     schemas: createSchemaRegistry(),
   }
 
-  const usedOperationIds = new Set<string>()
+  const declared = options.components?.schemas
+  if (declared !== undefined) {
+    for (const [name, schema] of Object.entries(objectAt(declared, 'components/schemas'))) {
+      context.schemas.set(name, objectAt(schema, 'components/schemas/' + name))
+    }
+  }
+  const candidates: Array<{ route: ApiRouteInfo; method: string; path: string; explicit?: string; id: string }> = []
   const seen = new Set<string>()
-  const seenOpenapi = new Map<string, string>()
   const operations: ApiOperation[] = []
 
   for (const route of routes) {
     if (route === null || typeof route !== 'object') {
       warnings.push('Skipped a route entry that is not an object.')
       continue
+    }
+    if (!('path' in route) && 'pattern' in route && 'handler' in route) {
+      throw new TypeError('auto-api-docs: a Worker dispatch manifest is not a documentation source. Pass { method, path, meta } descriptors or import an OpenAPI contract instead.')
     }
     if (typeof route.method !== 'string' || typeof route.path !== 'string') {
       warnings.push('Skipped a route entry without a string `method`/`path`.')
@@ -514,22 +583,31 @@ export async function normalizeRoutes(
     }
     seen.add(key)
 
-    const operation = await normalizeRoute(route, options, context, usedOperationIds)
-    if (!operation) continue
+    candidates.push({ route, method, id: '', path: path.startsWith('/') ? path : '/' + path, explicit: readString(asMeta(route.meta), 'operationId') })
+  }
 
-    // Two different framework paths can normalize to the same OpenAPI path
-    // (`/users/:id` and `/users/{id}`). The spec can hold only one operation,
-    // so surface it instead of silently dropping data later.
-    const openapiKey = `${method} ${operation.openapiPath}`
-    const previous = seenOpenapi.get(openapiKey)
-    if (previous) {
-      warnings.push(
-        `Route "${key}" collides with "${previous}" after OpenAPI path conversion ` +
-          `(both become ${openapiKey}); only the first is emitted in the OpenAPI spec.`,
-      )
-    } else {
-      seenOpenapi.set(openapiKey, key)
+  // SDK member names belong to the whole source, not a filtered view or the input iteration order.
+  const namingOrder = [...candidates].sort((a, b) =>
+    Number(Boolean(b.explicit)) - Number(Boolean(a.explicit)) ||
+    compareStrings(a.path, b.path) || compareStrings(a.method, b.method))
+  const owners = new Map<string, string>()
+  for (const candidate of namingOrder) {
+    const { method, path, explicit } = candidate
+    const base = deriveOperationId(method, path, explicit)
+    const label = method + ' ' + path
+    if (explicit && owners.has(base)) {
+      throw new TypeError('auto-api-docs: duplicate explicit operationId "' + base + '" on ' + owners.get(base) + ' and ' + label + '. Use unique names before generating the SDK.')
     }
+    let id = base
+    let suffix = 2
+    while (owners.has(id)) id = base + '-' + suffix++
+    if (id !== base) warnings.push('Derived operationId collision for ' + label + ': using "' + id + '". Set explicit names for a stable SDK.')
+    owners.set(id, label)
+    candidate.id = id
+  }
+  for (const { route, id } of candidates) {
+    const operation = await normalizeRoute(route, options, context, id)
+    if (!operation) continue
 
     operations.push(operation)
   }
@@ -548,8 +626,24 @@ export async function normalizeRoutes(
     )
   }
 
-  const schemas: Record<string, Schema> = {}
-  for (const [name, schema] of context.schemas) schemas[name] = schema
+  // The renderer keeps the first operation in the final order. Report that
+  // same winner even if sorting moved a framework path ahead of a braced one.
+  const seenOpenapi = new Map<string, string>()
+  for (const operation of operations) {
+    const key = `${operation.method} ${operation.path}`
+    const openapiKey = `${operation.method} ${operation.openapiPath}`
+    const previous = seenOpenapi.get(openapiKey)
+    if (previous) {
+      warnings.push(
+        `Route "${key}" collides with "${previous}" after OpenAPI path conversion ` +
+          `(both become ${openapiKey}); only the first is emitted in the OpenAPI spec.`,
+      )
+    } else {
+      seenOpenapi.set(openapiKey, key)
+    }
+  }
+
+  const schemas = Object.fromEntries(context.schemas)
 
   return { operations, warnings, schemas }
 }
@@ -567,7 +661,7 @@ function normalizeInfo(options: ApiDocsOptions): ApiDoc['info'] {
   return {
     title: options.title?.trim() || 'API Documentation',
     version: options.version?.trim() || '1.0.0',
-    description: options.description?.trim() || undefined,
+    ...(options.description?.trim() && { description: options.description.trim() }),
   }
 }
 
@@ -579,9 +673,36 @@ export function buildApiDoc(
 ): ApiDoc {
   const protectedCount = operations.filter(o => o.requiresAuth).length
   const tags = [...new Set(operations.flatMap(o => o.tags))].sort(compareStrings)
+  const servers = options.servers && serversAt(options.servers, 'servers')
+  // A legacy baseUrl may mirror the default environment but must not
+  // silently point Postman and the HTML workbench at different hosts.
+  const primary = servers?.length ? serverUrl(servers[0]).replace(/\/+$/, '') || '/' : '/'
+  if (options.baseUrl?.trim() && servers && (options.baseUrl.trim().replace(/\/+$/, '') || '/') !== primary) {
+    throw new TypeError('auto-api-docs: either omit baseUrl or match the first server URL')
+  }
+  const schemes: Record<string, Schema> = {
+    ...objectAt(options.components?.securitySchemes ?? {}, 'components/securitySchemes') as Record<string, Schema>,
+    ...options.securitySchemes,
+  }
+  const bearer = operations.some(op => op.security
+    ? op.security.some(entry => Object.hasOwn(entry, 'bearerAuth'))
+    : op.requiresAuth)
+  if (bearer && !schemes.bearerAuth) schemes.bearerAuth = { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' }
+  if (options.openapiVersion !== undefined && !['3.0.3', '3.1.0'].includes(options.openapiVersion)) {
+    throw new TypeError('auto-api-docs: use openapiVersion 3.0.3 or 3.1.0')
+  }
+  if (options.webhooks && options.openapiVersion !== '3.1.0') {
+    throw new TypeError('auto-api-docs: webhooks require openapiVersion 3.1.0')
+  }
   return {
+    ...(options.openapiVersion && { openapiVersion: options.openapiVersion }),
+    ...(servers && { servers }),
+    ...(options.security && { security: securityAt(options.security, 'security') }),
+    ...(options.components && { components: options.components }),
+    ...(Object.keys(schemes).length > 0 && { securitySchemes: schemes }),
+    ...(options.webhooks && { webhooks: options.webhooks }),
     info: normalizeInfo(options),
-    baseUrl: normalizeBaseUrl(options.baseUrl),
+    baseUrl: servers ? primary : normalizeBaseUrl(options.baseUrl),
     operations,
     schemas: schemas && Object.keys(schemas).length > 0 ? schemas : undefined,
     stats: {

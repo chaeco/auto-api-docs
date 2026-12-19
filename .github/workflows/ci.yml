@@ -42,6 +42,11 @@ jobs:
       - name: Check README contract
         run: npm run docs:readme
 
+      - name: Check generated docs and read-only demo
+        run: |
+          npm run docs:llms:check
+          node scripts/build-demo.mjs --check
+
       - name: Upload coverage to Codecov
         if: ${{ matrix.node-version == '24.x' && env.CODECOV_TOKEN != '' }}
         uses: codecov/codecov-action@v7

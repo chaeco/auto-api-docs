@@ -1,10 +1,11 @@
 /**
- * OpenAPI 3.0 spec generator — produces the spec object plus JSON and YAML strings.
- * OpenAPI 3.0 规范生成器 — 输出规范对象以及 JSON/YAML 字符串。
+ * OpenAPI 3.0 / 3.1 spec generator — produces the spec object plus JSON and YAML strings.
+ * OpenAPI 3.0 / 3.1 规范生成器 — 输出规范对象以及 JSON/YAML 字符串。
  */
 
 import { stringify } from 'yaml'
 import type { ApiDoc, ApiOperation, ApiParam } from './types'
+import { examplesAt } from './contract-values'
 import { compareStrings } from './http-methods'
 
 function buildParameter(param: ApiParam): Record<string, unknown> {
@@ -12,7 +13,11 @@ function buildParameter(param: ApiParam): Record<string, unknown> {
     name: param.name,
     in: param.in,
     required: param.required,
-    schema: param.schema,
+    ...param.extra,
+    ...(!param.extra?.content && { schema: param.schema }),
+    ...(param.style !== undefined && { style: param.style }),
+    ...(param.explode !== undefined && { explode: param.explode }),
+    ...examplesAt(param, param.name),
   }
   if (param.description) p.description = param.description
   return p
@@ -28,9 +33,10 @@ function buildOperation(op: ApiOperation): Record<string, unknown> {
   if (op.tags.length > 0) operation.tags = op.tags
   if (op.deprecated) operation.deprecated = true
 
-  // Security: explicit per-operation override. When protected, reference the
-  // bearer scheme; otherwise an empty array overrides any global security.
-  operation.security = op.requiresAuth ? [{ bearerAuth: [] }] : []
+  // An explicit [] makes the operation public even with global security.
+  operation.security = op.security ?? (op.requiresAuth ? [{ bearerAuth: [] }] : [])
+  if (op.servers) operation.servers = op.servers
+  if (op.callbacks) operation.callbacks = op.callbacks
 
   if (op.parameters.length > 0) {
     operation.parameters = op.parameters.map(buildParameter)
@@ -38,6 +44,7 @@ function buildOperation(op: ApiOperation): Record<string, unknown> {
 
   if (op.requestBody) {
     const body: Record<string, unknown> = {
+      ...op.requestBody.extra,
       required: op.requestBody.required,
       content: op.requestBody.content,
     }
@@ -45,10 +52,13 @@ function buildOperation(op: ApiOperation): Record<string, unknown> {
     operation.requestBody = body
   }
 
-  const responses: Record<string, unknown> = {}
+  const responses: Record<string, unknown> = { ...op.responseExtensions }
   for (const response of op.responses) {
     const r: Record<string, unknown> = { description: response.description }
+    Object.assign(r, response.extra)
     if (response.content) r.content = response.content
+    if (response.headers) r.headers = response.headers
+    if (response.links) r.links = response.links
     responses[response.status] = r
   }
   operation.responses = responses
@@ -69,8 +79,14 @@ function buildOperation(op: ApiOperation): Record<string, unknown> {
  * normalizer; here the first operation wins so output stays deterministic.
  */
 export function buildOpenApiSpec(apiDoc: ApiDoc): Record<string, unknown> {
-  const paths: Record<string, unknown> = {}
-  const hasAuth = apiDoc.operations.some(op => op.requiresAuth)
+  const paths: Record<string, unknown> = structuredClone(apiDoc.pathMetadata ?? {})
+  const schemes = { ...apiDoc.securitySchemes }
+  const hasBearer = apiDoc.operations.some(op => op.security
+    ? op.security.some(requirement => Object.hasOwn(requirement, 'bearerAuth'))
+    : op.requiresAuth)
+  if (hasBearer && !schemes.bearerAuth) {
+    schemes.bearerAuth = { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' }
+  }
 
   for (const op of apiDoc.operations) {
     const pathItem = (paths[op.openapiPath] ??= {}) as Record<string, unknown>
@@ -80,25 +96,18 @@ export function buildOpenApiSpec(apiDoc: ApiDoc): Record<string, unknown> {
   }
 
   const spec: Record<string, unknown> = {
-    openapi: '3.0.3',
-    info: {
-      title: apiDoc.info.title,
-      version: apiDoc.info.version,
-    },
-    servers: [{ url: apiDoc.baseUrl }],
+    ...apiDoc.extra,
+    openapi: apiDoc.openapiVersion ?? '3.0.3',
+    info: { ...apiDoc.info },
+    servers: apiDoc.servers ?? [{ url: apiDoc.baseUrl }],
     paths,
-    components: {},
+    components: {
+      ...apiDoc.components,
+      ...(Object.keys(schemes).length && { securitySchemes: schemes }),
+    },
   }
-  if (apiDoc.info.description) {
-    const info = spec.info as Record<string, unknown>
-    info.description = apiDoc.info.description
-  }
-
-  if (hasAuth) {
-    ;(spec.components as Record<string, unknown>).securitySchemes = {
-      bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
-    }
-  }
+  if (apiDoc.security) spec.security = apiDoc.security
+  if (apiDoc.webhooks) spec.webhooks = apiDoc.webhooks
 
   if (apiDoc.schemas) {
     // Sort by name so JSON/YAML output does not depend on route registration

@@ -6,6 +6,55 @@
 /** JSON Schema object (draft-07 subset). */
 export type Schema = Record<string, unknown>
 
+/** OpenAPI alternatives (OR); each requirement object lists schemes required together (AND). */
+export type ApiSecurityRequirement = Record<string, string[]>
+
+export interface ApiServer {
+  url: string
+  description?: string
+  variables?: Record<string, { default: string; enum?: string[]; description?: string }>
+}
+
+export interface ApiExample {
+  summary?: string
+  description?: string
+  value?: unknown
+  externalValue?: string
+  $ref?: string
+}
+
+export interface ApiExamples {
+  example?: unknown
+  examples?: Record<string, ApiExample>
+}
+
+export interface ApiMediaType extends ApiExamples {
+  schema: Schema
+  encoding?: Record<string, unknown>
+}
+
+/** A route may supply a bare schema or a media object with named examples. */
+export type MediaTypeSpec = Schema | ZodSchemaLike | (ApiExamples & {
+  schema: Schema | ZodSchemaLike
+  encoding?: Record<string, unknown>
+})
+
+export interface ContentRequestBodySpec {
+  required?: boolean
+  description?: string
+  content: Record<string, MediaTypeSpec>
+}
+
+export interface ContractResult {
+  apiDoc: ApiDoc
+  warnings: string[]
+}
+
+/** File references are disabled unless local directories are explicitly allowed. */
+export interface OpenApiFileOptions {
+  allowedRoots?: string[]
+}
+
 /** Loose structural shape of a zod schema, for duck-typing detection. */
 export interface ZodSchemaLike {
   _def: unknown
@@ -14,7 +63,7 @@ export interface ZodSchemaLike {
 }
 
 /** Request body declaration in route meta. */
-export interface RequestBodySpec {
+export interface RequestBodySpec extends ApiExamples {
   /** JSON Schema or zod schema describing the body. */
   schema: Schema | ZodSchemaLike
   /** Whether the body is required (default: true). */
@@ -33,14 +82,19 @@ export interface ParamSpec {
   enum?: unknown[]
   default?: unknown
   example?: unknown
+  examples?: Record<string, ApiExample>
+  style?: string
+  explode?: boolean
 }
 
 /** Single response declaration in route meta. */
-export interface ResponseSpec {
+export interface ResponseSpec extends ApiExamples {
   description?: string
   schema?: Schema | ZodSchemaLike
   /** Media type → schema (overrides `schema`). */
-  content?: Record<string, Schema | ZodSchemaLike>
+  content?: Record<string, MediaTypeSpec>
+  headers?: Record<string, unknown>
+  links?: Record<string, unknown>
 }
 
 /**
@@ -59,11 +113,16 @@ export interface ApiRouteMeta {
   operationId?: string
   deprecated?: boolean
   /** Request body: JSON Schema, zod schema, or a spec object. */
-  requestBody?: Schema | ZodSchemaLike | RequestBodySpec
+  requestBody?: Schema | ZodSchemaLike | RequestBodySpec | ContentRequestBodySpec
   /** Query parameters: name→spec map, or a JSON Schema / zod object schema. */
   queryParams?: Record<string, ParamSpec> | Schema | ZodSchemaLike
   /** Path parameters: name→spec map (enriches params derived from the path). */
   pathParams?: Record<string, ParamSpec>
+  headerParams?: Record<string, ParamSpec>
+  cookieParams?: Record<string, ParamSpec>
+  security?: ApiSecurityRequirement[]
+  servers?: ApiServer[]
+  callbacks?: Record<string, unknown>
   /** Responses keyed by status code or 'default'. */
   responses?: Record<string, ResponseSpec>
   [key: string]: unknown
@@ -94,7 +153,7 @@ export interface AppLike {
 }
 
 /** Accepted input: an app-like object or a bare RouteInfo[]. */
-export type ApiDocsSource = AppLike | ApiRouteInfo[]
+export type ApiDocsSource = AppLike | ApiRouteInfo[] | ApiDoc | { openapi: string; [key: string]: unknown }
 
 /** How to group routes in HTML, Postman, and Markdown output. */
 export type GroupBy = 'tag' | 'path'
@@ -111,6 +170,13 @@ export interface ApiDocsOptions {
    * (default: 'http://localhost:3000').
    */
   baseUrl?: string
+  /** Route generation defaults to 3.0.3. Imported documents retain their dialect. */
+  openapiVersion?: '3.0.3' | '3.1.0'
+  servers?: ApiServer[]
+  components?: Record<string, unknown>
+  securitySchemes?: Record<string, Schema>
+  security?: ApiSecurityRequirement[]
+  webhooks?: Record<string, unknown>
   /** Keep only routes whose tags intersect this list (default: all). */
   includeTags?: string[]
   excludeTags?: string[]
@@ -119,6 +185,12 @@ export interface ApiDocsOptions {
   excludePaths?: string[]
   /** Grouping strategy (default: 'tag'). */
   groupBy?: GroupBy
+  /**
+   * Include the browser's manual request controls in HTML (default: true).
+   * Set false for a read-only page without the request form or sending code.
+   * Does not enable the HTML format or affect the other artifacts.
+   */
+  htmlTryIt?: boolean
   /** Deterministic ordering (default: true). */
   sort?: boolean
   /**
@@ -198,10 +270,13 @@ export type GeneratedDocs = GeneratedArtifacts & {
 // Shared intermediate representation (IR)
 // ---------------------------------------------------------------------------
 
-/** A resolved parameter (path or query). */
-export interface ApiParam {
+/** A resolved operation parameter. */
+export interface ApiParam extends ApiExamples {
+  style?: string
+  explode?: boolean
+  extra?: Record<string, unknown>
   name: string
-  in: 'path' | 'query'
+  in: 'path' | 'query' | 'header' | 'cookie'
   required: boolean
   description?: string
   schema: Schema
@@ -212,7 +287,10 @@ export interface ApiResponse {
   /** '200' | '404' | 'default' | ... */
   status: string
   description: string
-  content?: Record<string, { schema: Schema }>
+  content?: Record<string, ApiMediaType>
+  headers?: Record<string, unknown>
+  links?: Record<string, unknown>
+  extra?: Record<string, unknown>
 }
 
 /** A resolved request body. */
@@ -220,7 +298,8 @@ export interface ApiRequestBody {
   description?: string
   required: boolean
   /** Media type → schema, e.g. { 'application/json': { schema } }. */
-  content: Record<string, { schema: Schema }>
+  content: Record<string, ApiMediaType>
+  extra?: Record<string, unknown>
 }
 
 /** A normalized operation — the contract every generator consumes. */
@@ -237,15 +316,29 @@ export interface ApiOperation {
   operationId: string
   deprecated: boolean
   requiresAuth: boolean
+  /** Effective security, including inherited global declarations. [] is explicitly public. */
+  security?: ApiSecurityRequirement[]
+  servers?: ApiServer[]
+  callbacks?: Record<string, unknown>
   parameters: ApiParam[]
   requestBody?: ApiRequestBody
   responses: ApiResponse[]
+  responseExtensions?: Record<string, unknown>
   /** Unconsumed meta keys passed through to the OpenAPI operation object. */
   extra?: Record<string, unknown>
 }
 
 /** The full normalized document model. */
 export interface ApiDoc {
+  openapiVersion?: string
+  servers?: ApiServer[]
+  components?: Record<string, unknown>
+  securitySchemes?: Record<string, Schema>
+  security?: ApiSecurityRequirement[]
+  webhooks?: Record<string, unknown>
+  /** Preserved OpenAPI document fields outside the common rendering model. */
+  extra?: Record<string, unknown>
+  pathMetadata?: Record<string, Record<string, unknown>>
   info: { title: string; version: string; description?: string }
   baseUrl: string
   operations: ApiOperation[]
