@@ -3010,6 +3010,7 @@ function renderOperation$1(op, doc, tryIt) {
   <div class="op-body">${description}${securityInfo(op, doc, tryIt)}${additionalData('Operation servers', op.servers)}${paramTable$1(op.parameters)}${requestBodyBlock$1(op)}${responsesTable$1(op)}${additionalData('Callbacks', op.callbacks)}</div>
 </details>`;
 }
+const indentOptional = (markup) => markup ? '    ' + markup : '';
 /** Generate self-contained HTML. Set `tryIt: false` for a read-only reference. */
 function generateHtml(apiDoc, groupBy, options = {}) {
     const tryIt = options.tryIt !== false;
@@ -3059,13 +3060,13 @@ function generateHtml(apiDoc, groupBy, options = {}) {
 <div class="layout">
   <aside id="sidebar"><div class="groups"><strong>Groups</strong><div class="chips" role="group" aria-label="Filter by group">${chips.join('')}</div></div></aside>
   <main>
-    ${versions}
+${indentOptional(versions)}
     <div class="intro">
       <h2>Endpoint reference</h2>
       <div class="stats"><span><b>${stats.total}</b> endpoint${stats.total === 1 ? '' : 's'}</span><span><b>${stats.public}</b> public</span><span><b>${stats.protected}</b> protected</span></div>
     </div>
     <p class="base"${servers}>Base URL <code>${esc(apiDoc.baseUrl)}</code></p>
-    ${additionalData('Servers', apiDoc.servers)}
+${indentOptional(additionalData('Servers', apiDoc.servers))}
     ${apiDoc.info.description ? `<p class="description">${esc(apiDoc.info.description)}</p>` : ''}
     <div class="toolbar">
       <label class="search">
@@ -3077,9 +3078,9 @@ function generateHtml(apiDoc, groupBy, options = {}) {
       <button id="expand">Expand all</button>
     </div>
     <div id="empty" class="empty" hidden>No endpoints match your search. <button id="reset">Reset filters</button></div>
-    ${results}
-    ${sections}
-    ${definitions(apiDoc)}
+${indentOptional(results)}
+${indentOptional(sections)}
+${indentOptional(definitions(apiDoc))}
     <footer>Generated with @chaeco/auto-api-docs</footer>
   </main>
 </div>
